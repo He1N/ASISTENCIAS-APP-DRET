@@ -476,3 +476,12 @@ Retirar la tarjeta Ley 276 del resumen de Control de vacaciones; sus saldos
 se consultan en el apartado exclusivo. Conservar cálculos y registros.
 En el listado mostrar siempre el nombre actual de la ficha, aunque el origen
 tenga sin_resumen. La procedencia histórica no oculta nombres ya corregidos.
+
+## 33. Orden y gestión de evidencia en la ficha de vacaciones
+
+Mostrar los movimientos del detalle del trabajador del más reciente al más
+antiguo, usando la fecha de inicio si falta la fecha registrada. Mantener un
+orden estable en los empates y dejar al final los movimientos sin fecha.
+Permitir que quien puede subir evidencia también pueda reemplazarla o
+eliminarla desde la ficha, con auditoría y confirmación para eliminar.
+Eliminar el adjunto conserva el movimiento de vacaciones.

@@ -1,14 +1,29 @@
 {% extends 'control/base.html' %}
 {% block content %}
 <a href="{% url 'vacacion_ficha' registro.cuenta_id %}">Volver a la ficha</a>
-<h1>Subir evidencia</h1>
+<h1>{{ titulo }}</h1>
 <p>{{ registro.cuenta.nombre }} · {{ registro.inicio|date:'d/m/Y' }}{% if registro.fin %} al {{ registro.fin|date:'d/m/Y' }}{% endif %}</p>
+{% if evidencia %}
+<p>Archivo actual: <a href="{% url 'vacacion_evidencia_ver' registro.cuenta_id registro.pk %}" target="_blank" rel="noopener">{{ evidencia.nombre }}</a></p>
+{% endif %}
 <form method="post" enctype="multipart/form-data" class="formulario">
   {% csrf_token %}
+  <input type="hidden" name="evidencia_id" value="{% if evidencia %}{{ evidencia.pk }}{% endif %}">
   <div class="campo">{{ form.archivo.as_field_group }}</div>
   <div class="acciones">
-    <button type="submit">Subir documento</button>
+    <button type="submit">{% if evidencia %}Reemplazar documento{% else %}Subir documento{% endif %}</button>
     <a href="{% url 'vacacion_ficha' registro.cuenta_id %}">Cancelar</a>
   </div>
 </form>
+{% if evidencia %}
+<details>
+  <summary>Eliminar evidencia</summary>
+  <p>Se eliminará el archivo adjunto. El movimiento de vacaciones se conservará.</p>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="evidencia_id" value="{{ evidencia.pk }}">
+    <button type="submit" name="accion" value="eliminar">Confirmar eliminación del archivo</button>
+  </form>
+</details>
+{% endif %}
 {% endblock %}

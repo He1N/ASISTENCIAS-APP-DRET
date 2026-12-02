@@ -50,6 +50,9 @@ def ficha(request,pk):
     visibles=[fila for fila in movimientos
               if (not seleccionados or (fila['periodo'] or '__sin__') in seleccionados)
               and (not tipo_movimiento or fila['codigo']==tipo_movimiento)]
+    # La ordenación estable conserva los empates del historial y deja al final las filas sin fecha.
+    visibles.sort(key=lambda fila: -(fila['fecha'] or fila['inicio']).toordinal()
+                  if fila['fecha'] or fila['inicio'] else 0)
     from decimal import Decimal
     descontado=sum((fila['dias'] or Decimal(0) for fila in visibles
                     if fila['estado']=='VIGENTE'),Decimal(0))

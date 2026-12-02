@@ -60,24 +60,40 @@ def movimientos_de_cuenta(pk):
 def subir(request, pk, movimiento):
     movimientos = movimientos_de_cuenta(pk)
     registro = get_object_or_404(movimientos, pk=movimiento)
-    form = EvidenciaForm(request.POST, request.FILES) if request.method == 'POST' else EvidenciaForm()
-    if request.method == 'POST' and form.is_valid():
+    if request.method == 'POST':
         with transaction.atomic():
             registro = get_object_or_404(movimientos.select_for_update(), pk=movimiento)
-            nombre, tipo, contenido = form.cleaned_data['archivo']
-            _, creada = EvidenciaVacacion.objects.get_or_create(movimiento=registro,
-                defaults={'nombre': nombre, 'tipo_mime': tipo, 'contenido': contenido})
-            if creada:
-                registrar(registro, request.user, 'subir_evidencia', snapshot(registro),
-                          {'archivo': nombre, 'tipo_mime': tipo})
-                messages.success(request, 'Documento firmado guardado.')
-            else:
-                messages.info(request, 'El movimiento ya tiene evidencia guardada.')
-        return redirect('vacacion_ficha', pk=pk)
-    if EvidenciaVacacion.objects.filter(movimiento=registro).exists():
-        return redirect('vacacion_evidencia_ver', pk=pk, movimiento=movimiento)
+            evidencia = EvidenciaVacacion.objects.defer('contenido').filter(movimiento=registro).first()
+            form = EvidenciaForm(request.POST, request.FILES)
+            eliminar = request.POST.get('accion') == 'eliminar'
+            if request.POST.get('evidencia_id', '') != (str(evidencia.pk) if evidencia else ''):
+                messages.error(request, 'El documento cambió. Revise la evidencia actual antes de continuar.')
+                return redirect('vacacion_evidencia_subir', pk=pk, movimiento=movimiento)
+            if eliminar or form.is_valid():
+                anterior = {}
+                if evidencia:
+                    anterior = {'archivo_anterior': evidencia.nombre, 'tipo_mime_anterior': evidencia.tipo_mime}
+                    evidencia.delete()
+                if eliminar:
+                    if evidencia:
+                        registrar(registro, request.user, 'eliminar_evidencia', snapshot(registro), anterior)
+                        messages.success(request, 'Documento firmado eliminado.')
+                else:
+                    nombre, tipo, contenido = form.cleaned_data['archivo']
+                    EvidenciaVacacion.objects.create(
+                        movimiento=registro, nombre=nombre, tipo_mime=tipo, contenido=contenido,
+                    )
+                    accion = 'reemplazar_evidencia' if evidencia else 'subir_evidencia'
+                    registrar(registro, request.user, accion, snapshot(registro),
+                              {**anterior, 'archivo': nombre, 'tipo_mime': tipo})
+                    messages.success(request, 'Documento firmado reemplazado.' if evidencia else 'Documento firmado guardado.')
+                return redirect('vacacion_ficha', pk=pk)
+    else:
+        evidencia = EvidenciaVacacion.objects.defer('contenido').filter(movimiento=registro).first()
+        form = EvidenciaForm()
+    titulo = 'Gestionar evidencia' if evidencia else 'Subir evidencia'
     return render(request, 'control/vacaciones/evidencia.html', {
-        'form': form, 'registro': registro, 'titulo': 'Subir evidencia', 'tipo': 'control_vacaciones',
+        'form': form, 'registro': registro, 'evidencia': evidencia, 'titulo': titulo, 'tipo': 'control_vacaciones',
     })
 
 

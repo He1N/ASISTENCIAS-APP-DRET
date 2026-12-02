@@ -216,6 +216,19 @@ class ControlVacacionesTests(TestCase):
         unknown=MovimientoVacacion.objects.create(cuenta=self.account,codigo='05',dias=0)
         self.assertEqual([r['pk'] for r in resumen(self.account)['filas']],[older.pk,newer.pk,unknown.pk])
 
+    def test_ficha_muestra_movimientos_recientes_primero(self):
+        self.client.force_login(self.user)
+        sin_fecha = MovimientoVacacion.objects.create(cuenta=self.account, codigo='05', dias=0)
+        antiguo = MovimientoVacacion.objects.create(
+            cuenta=self.account, codigo='05', dias=1, fecha=date(2025, 10, 1), inicio=date(2026, 11, 1),
+        )
+        reciente = MovimientoVacacion.objects.create(
+            cuenta=self.account, codigo='05', dias=1, inicio=date(2026, 10, 1),
+        )
+        response = self.client.get(reverse('vacacion_ficha', args=[self.account.pk]))
+        self.assertEqual([fila['pk'] for fila in response.context['filas_visibles']],
+                         [reciente.pk, antiguo.pk, sin_fecha.pk])
+
     def test_pendientes_anuales_y_detalle_de_descuentos(self):
         self.client.force_login(self.user)
         MovimientoVacacion.objects.create(cuenta=self.account,codigo='05',dias=Decimal('10.5'))

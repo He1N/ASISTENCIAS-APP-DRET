@@ -32,3 +32,24 @@
   :root[data-theme=dark] .app-shell .nav-group a[aria-current] { background:#294866; }
   :root[data-theme=dark] .app-shell main h1 { color:#e4ecf5; }
 }
+
+/* Barra lateral plegable y cierre de sesión con icono */
+@media screen {
+  .app-shell header { justify-content:flex-start; }
+  .app-shell .sesion { margin-left:auto; }
+  .app-shell .sidebar-toggle,.app-shell .icono-salir { display:inline-flex; align-items:center; justify-content:center; background:transparent; color:#2b4663; border:0; padding:.5rem; border-radius:8px; filter:none; transition:background .15s,color .15s; }
+  .app-shell .sidebar-toggle { margin-left:-.5rem; }
+  .app-shell .sidebar-toggle:hover,.app-shell .icono-salir:hover { background:#e9f0f8; color:#174f7c; }
+  .app-shell .icono-salir:hover { background:#fdeceb; color:#b3261e; }
+  .app-shell .estructura { transition:grid-template-columns .22s ease; }
+  html.sidebar-collapsed .app-shell .estructura:not(.acceso) { grid-template-columns:0 minmax(0,1fr); }
+  html.sidebar-collapsed .app-shell aside { overflow:hidden; visibility:hidden; padding-left:0; padding-right:0; border-right-width:0; }
+  :root[data-theme=dark] .app-shell :is(.sidebar-toggle,.icono-salir) { background:transparent; border:0; color:#cfe0f1; }
+  :root[data-theme=dark] .app-shell :is(.sidebar-toggle,.icono-salir):hover { background:#304762; color:#e4ecf5; }
+  :root[data-theme=dark] .app-shell .icono-salir:hover { background:#4a2b33; color:#ffb1aa; }
+}
+@media screen and (max-width:760px) {
+  html.sidebar-collapsed .app-shell .estructura:not(.acceso) { display:block; }
+  html.sidebar-collapsed .app-shell aside { display:none; }
+}
+@media (prefers-reduced-motion:reduce) { .app-shell .estructura { transition:none; } }

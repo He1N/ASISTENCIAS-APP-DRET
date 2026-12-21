@@ -57,6 +57,43 @@ def agregar_columna_usado(table, templates):
     width.set(w('w'), str(int(width.get(w('w'))) + int(grid[-2].get(w('w')))))
 
 
+def agregar_columnas_anio(table, templates, extra):
+    """Agrega columnas de año al cuadro de asignaciones sin ensanchar la tabla.
+
+    La plantilla trae cuatro columnas de año; cuando la cuenta tiene más años
+    asignados se duplica la última y se reescalan los anchos para que la tabla
+    siga ocupando el mismo ancho de página.
+    """
+    if extra <= 0:
+        return
+    grid = table.find(w('tblGrid'))
+    columnas = list(grid)
+    total = sum(int(c.get(w('w'))) for c in columnas)
+    ancho_anio = int(columnas[4].get(w('w')))
+    for _ in range(extra):
+        grid.insert(4, deepcopy(columnas[4]))
+    for row in templates[1:]:
+        celdas = row.findall(w('tc'))
+        for _ in range(extra):
+            row.insert(list(row).index(celdas[4]), deepcopy(celdas[4]))
+    identidad = templates[0].findall(w('tc'))[-1].find(w('tcPr'))
+    span = identidad.find(w('gridSpan'))
+    span.set(w('val'), str(int(span.get(w('val'))) + extra))
+    # Las dos primeras columnas (etiqueta y documento) conservan su ancho; el
+    # resto se reduce para que la tabla mantenga el ancho total de la página.
+    fijo = int(columnas[0].get(w('w'))) + int(columnas[1].get(w('w')))
+    factor = (total - fijo) / (total + extra * ancho_anio - fijo)
+    for columna in list(grid)[2:]:
+        columna.set(w('w'), str(round(int(columna.get(w('w'))) * factor)))
+    anchos = [int(c.get(w('w'))) for c in grid]
+    for row in templates[1:]:
+        for celda, ancho in zip(row.findall(w('tc')), anchos):
+            celda.find(w('tcPr')).find(w('tcW')).set(w('w'), str(ancho))
+    celdas = templates[0].findall(w('tc'))
+    for celda, ancho in zip(celdas, [anchos[0], anchos[1], sum(anchos[2:])]):
+        celda.find(w('tcPr')).find(w('tcW')).set(w('w'), str(ancho))
+
+
 def generar(cuenta):
     generado = timezone.localtime()
     layout=json.loads((Path(__file__).parent/'vacaciones_integrado_layout.json').read_text(encoding='utf-8'))
@@ -98,10 +135,12 @@ def generar(cuenta):
     current=resumen(cuenta)
     alloc,templates=table('asignaciones')
     agregar_columna_usado(alloc, templates)
-    alloc.append(row_from(templates[0],['N° DOCUMENTO',cuenta.dni,cuenta.nombre],True))
     assigned=sorted(y for y,v in cuenta.asignaciones.items() if v is not None)
-    for offset in range(0,max(1,len(assigned)),4):
-        labels=assigned[offset:offset+4];labels+=['']*(4-len(labels))
+    por_fila=min(max(4,len(assigned)),8)
+    agregar_columnas_anio(alloc, templates, por_fila-4)
+    alloc.append(row_from(templates[0],['N° DOCUMENTO',cuenta.dni,cuenta.nombre],True))
+    for offset in range(0,max(1,len(assigned)),por_fila):
+        labels=assigned[offset:offset+por_fila];labels+=['']*(por_fila-len(labels))
         alloc.append(row_from(templates[1],['',*labels,'Total','Usado','Saldo']))
         alloc.append(row_from(templates[2],['Programado',*[num(cuenta.asignaciones[y]) if y else '' for y in labels],num(current['programado']) if not offset else '',num(current['usado']) if not offset else '',num(current['pendiente']) if not offset else '']))
     body.append(alloc)

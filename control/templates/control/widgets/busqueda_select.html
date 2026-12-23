@@ -1,6 +1,6 @@
-<div class="autocompletado" data-autocompletado data-endpoint="{{ endpoint }}" data-modo="{{ modo }}">
+<div class="autocompletado" data-autocompletado{% if modo == 'alta' %} data-combo{% endif %} data-endpoint="{{ endpoint }}" data-modo="{{ modo }}" data-elegido="{{ elegido }}">
   <label class="solo-lector" for="{{ widget.attrs.id }}_buscar">Buscar {{ nombre_busqueda }}</label>
-  <input type="search" id="{{ widget.attrs.id }}_buscar" name="{{ widget.name }}_buscar" value="{{ termino }}" maxlength="250" autocomplete="off" placeholder="Buscar por fragmento de nombre o código" aria-describedby="{{ widget.attrs.id }}_estado">
+  <input type="search" id="{{ widget.attrs.id }}_buscar" name="{{ widget.name }}_buscar" value="{{ termino }}" maxlength="250" autocomplete="off" placeholder="{% if modo == 'alta' and campo == 'trabajador' %}Escriba apellidos, nombres o DNI{% elif modo == 'alta' %}Escriba el nombre o código{% else %}Buscar por fragmento de nombre o código{% endif %}" aria-describedby="{{ widget.attrs.id }}_estado">
   {% include 'django/forms/widgets/select.html' %}
   <span class="ayuda" id="{{ widget.attrs.id }}_estado" aria-live="polite">Hasta 20 coincidencias. Seleccione una ficha por su identificador.</span>
 </div>

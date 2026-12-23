@@ -53,3 +53,42 @@
   html.sidebar-collapsed .app-shell aside { display:none; }
 }
 @media (prefers-reduced-motion:reduce) { .app-shell .estructura { transition:none; } }
+
+/* Nueva justificación: sugerencias al escribir y botones de documento */
+.combo { position:relative; }
+.combo-lista { position:absolute; z-index:15; top:calc(100% + 4px); left:0; right:0; max-height:300px; overflow-y:auto; margin:0; padding:.3rem; list-style:none; background:#fff; border:1px solid #c7d3e0; border-radius:10px; box-shadow:0 12px 30px #1b3a5a2e; }
+.combo-lista[hidden] { display:none; }
+.combo-lista li { display:flex; justify-content:space-between; align-items:baseline; gap:1rem; padding:.55rem .7rem; border-radius:7px; cursor:pointer; }
+.combo-lista li:hover { background:#f1f6fb; }
+.combo-lista li[aria-selected=true] { background:#e0edf9; }
+.combo-lista small { color:#4b596b; white-space:nowrap; }
+.combo-lista mark { background:none; color:#1d6199; font-weight:700; padding:0; }
+.combo .ayuda { margin:0; }
+.combo .ayuda:empty { display:none; }
+.combo-elegido input { border-color:#2377b3; background:#f3f9ff; font-weight:600; }
+.formulario-justificacion { display:grid; grid-template-columns:1fr 1fr; column-gap:1.2rem; }
+.formulario-justificacion>* { grid-column:1/-1; }
+.formulario-justificacion>:is(.campo-fecha_movimiento,.campo-fecha_final,.campo-hora_salida,.campo-hora_retorno) { grid-column:auto; }
+.titulo-campo { display:block; margin-bottom:.4rem; font-weight:600; }
+.botones-documento { display:grid; grid-template-columns:repeat(4,1fr); gap:.7rem; }
+.campo .boton-documento { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.45rem; min-height:92px; margin:0; padding:.7rem .4rem; border:1px solid #c7d3e0; border-radius:10px; background:#fff; color:#2b4663; font-size:.88rem; font-weight:600; line-height:1.2; text-align:center; cursor:pointer; transition:background .15s,border-color .15s,color .15s; }
+.boton-documento input { position:absolute; inset:0; width:100%; height:100%; min-height:0; margin:0; opacity:0; cursor:pointer; }
+.boton-documento:hover { background:#f1f6fb; border-color:#7fa9cc; }
+.campo .boton-documento:has(input:checked) { background:#174f7c; border-color:#174f7c; color:#fff; }
+.boton-documento:has(input:focus-visible) { outline:3px solid #8a6200; outline-offset:2px; }
+.con-error .boton-documento { border-color:#8d1d20; }
+@media screen {
+  :root[data-theme=dark] .combo-lista { background:#1b2635; border-color:#5b7188; }
+  :root[data-theme=dark] .combo-lista li:hover { background:#26374b; }
+  :root[data-theme=dark] .combo-lista li[aria-selected=true] { background:#304762; }
+  :root[data-theme=dark] .combo-lista small { color:#afc1d5; }
+  :root[data-theme=dark] .combo-lista mark { color:#91c9fa; }
+  :root[data-theme=dark] .combo-elegido input { background:#1d3247!important; border-color:#7abcf5!important; }
+  :root[data-theme=dark] .campo .boton-documento { background:#111c2a; border-color:#5b7188; color:#cfe0f1; }
+  :root[data-theme=dark] .campo .boton-documento:hover { background:#26374b; }
+  :root[data-theme=dark] .campo .boton-documento:has(input:checked) { background:#2f77b0; border-color:#7abcf5; color:#fff; }
+}
+@media (max-width:600px) {
+  .botones-documento { grid-template-columns:repeat(2,1fr); }
+  .formulario-justificacion { grid-template-columns:1fr; }
+}

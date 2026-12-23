@@ -485,3 +485,16 @@ orden estable en los empates y dejar al final los movimientos sin fecha.
 Permitir que quien puede subir evidencia también pueda reemplazarla o
 eliminarla desde la ficha, con auditoría y confirmación para eliminar.
 Eliminar el adjunto conserva el movimiento de vacaciones.
+
+## Nueva justificación: captura rápida (diciembre 2026)
+
+Sustituye lo indicado en 3.4, 5.2 y 8 sobre elegir el periodo a mano en el alta
+y la edición. No cambia la importación de Excel ni los filtros de Consultas.
+
+- Trabajador y operación son un solo campo: al escribir se muestran las
+  coincidencias y hay que elegir una. Cambiar el texto anula lo elegido.
+- El tipo de documento se elige con botones de selección única, por código.
+- El periodo no se pide. Se asigna el que contiene la fecha de movimiento; si
+  ninguno la contiene, el último iniciado antes (o el primero registrado) y se
+  anota en la auditoría. Al editar se conserva, salvo que cambie la fecha y
+  quede fuera de su rango.

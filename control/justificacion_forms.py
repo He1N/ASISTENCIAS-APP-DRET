@@ -1,20 +1,32 @@
 from django import forms
 from django.db.models import Q
-from .autocomplete import configurar_busquedas
+from .autocomplete import BotonesDocumento, configurar_busquedas
 from .forms import EstiloForm
 from .models import Justificacion, Trabajador, PeriodoAsistencia, TipoDocumento, TipoOperacion
 from .webforms import VersionFormulario
 
 
+def periodo_para(fecha):
+    """Periodo que contiene la fecha; si cae en un hueco, el último iniciado antes."""
+    periodos = PeriodoAsistencia.objects.order_by('-fecha_inicio', '-pk')
+    iniciados = periodos.filter(fecha_inicio__lte=fecha)
+    return (iniciados.filter(Q(fecha_fin__isnull=True) | Q(fecha_fin__gte=fecha)).first()
+            or iniciados.first() or periodos.last())
+
+
+def contiene(periodo, fecha):
+    return periodo.fecha_inicio <= fecha and (not periodo.fecha_fin or fecha <= periodo.fecha_fin)
+
+
 class JustificacionForm(VersionFormulario, EstiloForm):
-    motivo_excepcion = forms.CharField(label='Motivo de excepción de rango', required=False,
-        max_length=2000, widget=forms.Textarea(attrs={'rows': 2}))
+    # Se informa en la auditoría cuando ningún periodo contiene la fecha.
+    aviso_periodo = ''
     motivo_edicion = forms.CharField(label='Motivo de corrección', required=False,
         max_length=2000, widget=forms.Textarea(attrs={'rows': 2}))
 
     class Meta:
         model = Justificacion
-        fields = ['trabajador', 'periodo', 'tipo_documento', 'tipo_operacion',
+        fields = ['trabajador', 'tipo_documento', 'tipo_operacion',
                   'fecha_movimiento', 'fecha_final', 'hora_salida', 'hora_retorno',
                   'cud', 'observaciones', 'fecha_recepcion']
 
@@ -33,16 +45,28 @@ class JustificacionForm(VersionFormulario, EstiloForm):
         for campo, model in [('tipo_documento', TipoDocumento), ('tipo_operacion', TipoOperacion)]:
             anterior = getattr(self.instance, campo + '_id', None)
             self.fields[campo].queryset = model.objects.filter(Q(activo=True) | Q(pk=anterior))
+        documento = self.fields['tipo_documento']
+        documento.widget = BotonesDocumento()
+        documento.empty_label = None
+        documento.queryset = documento.queryset.order_by('codigo_externo', 'pk')
+        documento.label_from_instance = lambda obj: obj.nombre
         configurar_busquedas(self, parametros or {})
         self.fields['fecha_recepcion'].help_text = 'Opcional. No se deduce de la fecha de movimiento ni de la captura.'
-        self.fields['motivo_excepcion'].help_text = 'Obligatorio si el movimiento cae fuera del rango del periodo elegido.'
 
     def clean(self):
         data = super().clean()
-        periodo, fecha = data.get('periodo'), data.get('fecha_movimiento')
-        if periodo and fecha and (fecha < periodo.fecha_inicio or (periodo.fecha_fin and fecha > periodo.fecha_fin)):
-            if not data.get('motivo_excepcion'):
-                self.add_error('motivo_excepcion', 'La fecha está fuera del rango del periodo. Explique la excepción para guardar.')
+        fecha = data.get('fecha_movimiento')
+        # El periodo no se pide: se asigna por fecha. Al editar se conserva el
+        # del registro salvo que se cambie la fecha y quede fuera de su rango.
+        nuevo = not self.instance.periodo_id
+        if fecha and (nuevo or ('fecha_movimiento' in self.changed_data and not contiene(self.instance.periodo, fecha))):
+            periodo = periodo_para(fecha)
+            if periodo is None:
+                self.add_error(None, 'No hay periodos registrados. Cree uno en Gestión > Periodos.')
+            else:
+                self.instance.periodo = periodo
+                if not contiene(periodo, fecha):
+                    self.aviso_periodo = f'Ningún periodo contiene la fecha; se asignó {periodo.titulo}.'
         return data
 
 

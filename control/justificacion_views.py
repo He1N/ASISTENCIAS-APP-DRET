@@ -11,9 +11,9 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 from .audit import registrar, snapshot
-from .autocomplete import MODELOS, buscar_opciones, etiqueta
+from .autocomplete import MODELOS, buscar_opciones, detalle, etiqueta, nombre_visible
 from .justificacion_forms import AnulacionForm, FiltroJustificaciones, JustificacionForm
-from .models import Justificacion, PeriodoAsistencia, normalizar
+from .models import Justificacion, normalizar
 from .views import exigir_permiso, valor_visible
 
 
@@ -66,7 +66,7 @@ def autocompletar(request, campo):
     objetos = buscar_opciones(model, term, incluir_inactivos=request.GET.get('modo') == 'consulta', grupo=request.GET.get('grupo'))
     results = []
     for obj in objetos:
-        item = {'id': obj.pk, 'label': etiqueta(obj)}
+        item = {'id': obj.pk, 'label': etiqueta(obj), 'nombre': nombre_visible(obj), 'detalle': detalle(obj)}
         if campo == 'tipo_operacion':
             item['requiere_fecha_final'] = obj.requiere_fecha_final
         results.append(item)
@@ -164,10 +164,7 @@ def avisos_formulario(form):
         value = form.data.get(campo) if form.is_bound else form.initial.get(campo)
         if value and str(value).isdigit():
             return form.fields[campo].queryset.filter(pk=value).first()
-    p, op = elegido('periodo'), elegido('tipo_operacion')
-    if p and p.estado != 'ABIERTO':
-        avisos.append('Este periodo está cerrado. El registro se añadirá al historial.' if p.estado == 'CERRADO'
-                      else 'Este periodo está procesado. El registro se añadirá al historial.')
+    op = elegido('tipo_operacion')
     if op and op.requiere_fecha_final is None:
         avisos.append('La regla de fecha final de esta operación está pendiente de revisión.')
     return avisos, op
@@ -188,9 +185,8 @@ def justificacion_formulario(request, pk=None):
         params = request.POST if request.method == 'POST' else request.GET
         initial = request.POST.dict() if buscar else {}
         if request.method == 'GET' and pk is None:
-            # Solo estos valores explícitos se admiten como preselección; no se
-            # deduce el periodo por fecha ni por el título de la hoja.
-            initial = {k: request.GET[k] for k in ('trabajador', 'periodo') if k in request.GET}
+            # Solo el trabajador se admite como preselección.
+            initial = {k: request.GET[k] for k in ('trabajador',) if k in request.GET}
         form = JustificacionForm(request.POST if request.method == 'POST' and not buscar else None,
             initial=initial, instance=obj, parametros=params)
         if request.method == 'POST' and not buscar and form.is_valid():
@@ -205,7 +201,11 @@ def justificacion_formulario(request, pk=None):
                 enlace=getattr(obj,'enlace_vacacion',None)
                 if enlace and enlace.estado in {'PENDIENTE','EXCEPCION'}:
                     messages.warning(request,'Control de vacaciones: '+enlace.observaciones)
-                motivos = {k: form.cleaned_data[k] for k in ('motivo_excepcion', 'motivo_edicion') if form.cleaned_data.get(k)}
+                motivos = {k: form.cleaned_data[k] for k in ('motivo_edicion',) if form.cleaned_data.get(k)}
+                if form.aviso_periodo:
+                    motivos['asignacion_periodo'] = form.aviso_periodo
+                if pk is None and obj.periodo.estado != 'ABIERTO':
+                    messages.warning(request, f'El periodo {obj.periodo} está {obj.periodo.get_estado_display().lower()}. El registro se añadió al historial.')
                 registrar(obj, request.user, 'editar' if pk is not None else 'crear', antes, contexto=motivos)
                 if request.POST.get('accion') == 'otro':
                     for aviso in avisos_horas(obj):
@@ -220,7 +220,6 @@ def justificacion_formulario(request, pk=None):
     ctx = contexto(request)
     ctx.update(form=form, objeto=obj if pk is not None else None, avisos=avisos,
         operacion_inicial={'id': op.pk, 'requiere_fecha_final': op.requiere_fecha_final} if op else None,
-        periodos=[{'id': p.pk, 'estado': p.estado} for p in PeriodoAsistencia.objects.all()],
         encabezado='Editar justificación' if pk is not None else 'Nueva justificación',
         url_cancelar=url_consulta(request, 'justificacion_detalle', pk) if pk is not None else url_consulta(request))
     return render(request, 'control/justificaciones/formulario.html', ctx)

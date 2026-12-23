@@ -69,7 +69,7 @@ class JustificacionesTests(TestCase):
 
     def test_campos_obligatorios_y_fecha_invalida(self):
         self.login()
-        for field in ('trabajador','periodo','tipo_documento','tipo_operacion','fecha_movimiento'):
+        for field in ('trabajador','tipo_documento','tipo_operacion','fecha_movimiento'):
             data=self.payload(); del data[field]
             response=self.client.post(reverse('justificacion_nueva'),data)
             self.assertIn(field,response.context['form'].errors)
@@ -113,9 +113,8 @@ class JustificacionesTests(TestCase):
         self.login()
         for estado in ('CERRADO','PROCESADO'):
             p=self.periodo; p.estado=estado; p.fecha_cierre=timezone.now()-timedelta(days=1); p.save()
-            response=self.client.get(reverse('justificacion_nueva'),{'periodo':p.pk})
-            self.assertContains(response,'El registro se añadirá al historial')
-            self.assertEqual(self.client.post(reverse('justificacion_nueva'),self.payload()).status_code,302)
+            response=self.client.post(reverse('justificacion_nueva'),self.payload(),follow=True)
+            self.assertContains(response,'El registro se añadió al historial')
             obj=Justificacion.objects.latest('pk'); self.assertTrue(obj.es_registro_tardio)
             p.refresh_from_db(); self.assertEqual(p.estado,estado)
         self.assertEqual(Justificacion.objects.count(),2)  # misma persona/fecha no es única
@@ -126,16 +125,47 @@ class JustificacionesTests(TestCase):
         obj=self.registro(fuente='EXCEL'); self.assertIsNone(obj.es_registro_tardio)
         self.assertEqual(obj.plazo,'Importado / sin determinar')
 
-    def test_excepcion_rango_motivada_y_no_reasignacion(self):
+    def test_periodo_no_se_pide_y_se_asigna_por_fecha(self):
         self.login()
-        data=self.payload(fecha_movimiento='2026-10-15')
-        response=self.client.post(reverse('justificacion_nueva'),data)
-        self.assertIn('motivo_excepcion',response.context['form'].errors)
-        data['motivo_excepcion']='Corte administrativo ficticio autorizado'
-        self.assertEqual(self.client.post(reverse('justificacion_nueva'),data).status_code,302)
-        obj=Justificacion.objects.get(); self.assertEqual(obj.periodo_id,self.periodo.pk)
+        response=self.client.get(reverse('justificacion_nueva'))
+        self.assertNotIn('periodo',response.context['form'].fields)
+        noviembre=PeriodoAsistencia.objects.get(titulo='Noviembre 2026')
+        # Un periodo enviado a mano se ignora: manda la fecha.
+        for fecha,esperado in [('2026-10-01',self.periodo),('2026-10-15',noviembre)]:
+            self.assertEqual(self.client.post(reverse('justificacion_nueva'),self.payload(fecha_movimiento=fecha)).status_code,302)
+            self.assertEqual(Justificacion.objects.latest('pk').periodo,esperado)
+        self.assertFalse(HistorialCambio.objects.filter(cambios__has_key='asignacion_periodo').exists())
+
+    def test_fecha_en_hueco_usa_periodo_anterior_y_queda_en_auditoria(self):
+        self.login()
+        self.client.post(reverse('justificacion_nueva'),self.payload(fecha_movimiento='2026-10-10'))
+        obj=Justificacion.objects.get(); self.assertEqual(obj.periodo,self.periodo)
         audit=HistorialCambio.objects.get(entidad='justificacion')
-        self.assertEqual(audit.cambios['motivo_excepcion']['despues'],data['motivo_excepcion'])
+        self.assertIn('Octubre 2026',audit.cambios['asignacion_periodo']['despues'])
+        self.client.post(reverse('justificacion_nueva'),self.payload(fecha_movimiento='2020-01-01'))
+        self.assertEqual(Justificacion.objects.latest('pk').periodo,PeriodoAsistencia.objects.order_by('fecha_inicio').first())
+
+    def test_sin_periodos_informa_y_no_guarda(self):
+        self.login(); PeriodoAsistencia.objects.all().delete()
+        response=self.client.post(reverse('justificacion_nueva'),self.payload())
+        self.assertContains(response,'No hay periodos registrados')
+        self.assertFalse(Justificacion.objects.exists())
+
+    def test_editar_conserva_periodo_salvo_cambio_de_fecha(self):
+        # Registro histórico asignado a un periodo que no contiene su fecha.
+        obj=self.registro(fecha_movimiento=date(2026,10,20)); self.login('Administrador')
+        data=self.payload(version=self.version(obj),fecha_movimiento='2026-10-20',motivo_edicion='Solo observaciones',observaciones='x')
+        self.assertEqual(self.client.post(self.editar(obj),data).status_code,302)
+        obj.refresh_from_db(); self.assertEqual(obj.periodo,self.periodo)
+        data.update(version=self.version(obj),fecha_movimiento='2026-10-21')
+        self.assertEqual(self.client.post(self.editar(obj),data).status_code,302)
+        obj.refresh_from_db(); self.assertEqual(obj.periodo.titulo,'Noviembre 2026')
+
+    def test_documentos_como_botones_de_seleccion_unica(self):
+        self.login(); html=self.client.get(reverse('justificacion_nueva')).content.decode()
+        activos=TipoDocumento.objects.filter(activo=True).count()
+        self.assertEqual(html.count('type="radio" name="tipo_documento"'),activos)
+        self.assertLess(html.index('<span>Papeleta de Permiso</span>'),html.index('<span>Otros</span>'))
 
     def test_edicion_motivo_version_creador_y_recepcion(self):
         obj=self.registro(); original=obj.created_at
@@ -174,7 +204,7 @@ class JustificacionesTests(TestCase):
                 self.assertEqual([x['id'] for x in options],[self.trabajador.pk,self.homonimo.pk])
                 self.assertIn('00123456',options[0]['label'])
             if campo=='tipo_operacion': self.assertIn('requiere_fecha_final',options[0])
-        self.assertContains(self.client.get(reverse('justificacion_nueva')),'name="tipo_documento_buscar"')
+        self.assertContains(self.client.get(reverse('justificacion_nueva')),'name="trabajador_buscar"')
         self.assertContains(self.client.get(reverse('justificacion_nueva')),'name="tipo_operacion_buscar"')
         self.assertEqual(self.client.post(reverse('justificacion_nueva'),self.payload(trabajador=self.homonimo.pk)).status_code,302)
         self.assertEqual(Justificacion.objects.get().trabajador_id,self.homonimo.pk)

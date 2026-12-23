@@ -3,18 +3,17 @@
 {% block content %}
 <a href="{{ url_cancelar }}">Volver</a><h1>{{ encabezado }}</h1>
 {% if perms.control.add_trabajador %}<p><a href="{% url 'maestro_nuevo' tipo='trabajadores' %}" target="_blank" rel="noopener">Nuevo trabajador (otra pestaña)</a></p>{% endif %}
-<div id="avisos-periodo" aria-live="polite">{% for aviso in avisos %}<p class="mensaje">{{ aviso }}</p>{% endfor %}</div>
-<form method="post" class="formulario" novalidate data-form-justificacion>
+<div aria-live="polite">{% for aviso in avisos %}<p class="mensaje">{{ aviso }}</p>{% endfor %}</div>
+<form method="post" class="formulario formulario-justificacion" novalidate data-form-justificacion>
   {% csrf_token %}
-  {% if form.errors %}<div class="resumen-error" role="alert"><p>No se guardaron los cambios. Revise los campos indicados.</p>{{ form.non_field_errors }}{% for field in form %}{% if field.errors and not field.is_hidden %}<a href="#{{ field.id_for_label }}">{{ field.label }}</a>{% endif %}{% endfor %}</div>{% endif %}
+  {% if form.errors %}<div class="resumen-error" role="alert"><p>No se guardaron los cambios. Revise los campos indicados.</p>{{ form.non_field_errors }}{% for field in form %}{% if field.errors and not field.is_hidden %}<a href="#{% if field.name == 'tipo_documento' %}campo-tipo_documento{% elif field.name == 'trabajador' or field.name == 'tipo_operacion' %}{{ field.id_for_label }}_buscar{% else %}{{ field.id_for_label }}{% endif %}">{{ field.label }}</a>{% endif %}{% endfor %}</div>{% endif %}
   {% for field in form %}
     {% if field.is_hidden %}{{ field }}{{ field.errors }}{% else %}
-    <div class="campo {% if field.errors %}con-error{% endif %}">
-      <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="obligatorio">(obligatorio)</span>{% endif %}</label>
-      {{ field }}{% if field.help_text %}<p class="ayuda" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}{{ field.errors }}
+    <div class="campo campo-{{ field.name }} {% if field.errors %}con-error{% endif %}" id="campo-{{ field.name }}"{% if field.name == 'tipo_documento' %} role="radiogroup" aria-labelledby="titulo-tipo_documento" tabindex="-1"{% endif %}>
+      {% if field.name == 'tipo_documento' %}<span class="titulo-campo" id="titulo-tipo_documento">{{ field.label }} <span class="obligatorio">(obligatorio)</span></span>{% else %}<label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="obligatorio">(obligatorio)</span>{% endif %}</label>{% endif %}
+      {{ field }}{% if field.name == 'fecha_final' %}<p class="ayuda" id="regla-fecha-final" aria-live="polite">La fecha final se valida según la operación seleccionada.</p>{% endif %}{% if field.help_text %}<p class="ayuda" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>{% endif %}{{ field.errors }}
     </div>{% endif %}
   {% endfor %}
-  <p class="ayuda" id="regla-fecha-final" aria-live="polite">La fecha final se valida según la operación seleccionada.</p>
   <div class="acciones">
     <button type="submit" name="accion" value="guardar">Guardar</button>
     <button type="submit" name="accion" value="otro" class="secundario">Guardar y registrar otro</button>
@@ -22,7 +21,6 @@
   </div>
   <noscript><p>Para actualizar las opciones, escriba un fragmento en los buscadores y pulse Actualizar opciones. Los datos ingresados se conservan.</p><button type="submit" name="accion" value="buscar" formnovalidate>Actualizar opciones</button></noscript>
 </form>
-{{ periodos|json_script:'estados-periodos' }}
 {{ operacion_inicial|json_script:'operacion-inicial' }}
 <script src="{% static 'control/justificaciones.js' %}" defer></script>
 {% endblock %}

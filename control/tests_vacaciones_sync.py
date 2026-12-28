@@ -168,3 +168,8 @@ class EnlaceVacacionesTests(TestCase):
         self.assertContains(self.client.get(reverse('justificacion_detalle',args=[j.pk])),'Sincronizado')
         r=self.client.post(reverse('justificacion_anular',args=[j.pk]),dict(version=j.updated_at.isoformat(),motivo='Prueba de anulación'))
         self.assertEqual(r.status_code,302);self.assertEqual(resumen(self.account)['usado'],0)
+    def test_practicante_no_se_ofrece_en_control_de_vacaciones(self):
+        self.client.force_login(self.user)
+        r=self.client.get(reverse('vacacion_lista'))
+        self.assertNotContains(r,'PRACTICANTE');self.assertContains(r,'DEC. LEG. 276')
+        self.assertContains(self.client.get(reverse('consultas')),'PRACTICANTE')

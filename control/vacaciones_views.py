@@ -32,7 +32,9 @@ def lista(request):
     page=Paginator(qs,25).get_page(request.GET.get('page'))
     rows=[resumen(c) for c in page]
     return render(request,'control/vacaciones/lista.html',dict(titulo='Control de vacaciones',tipo='control_vacaciones',
-        pagina=page,filas=rows,q=q,regimen_laboral=regime,regimenes=opciones_regimen()))
+        pagina=page,filas=rows,q=q,regimen_laboral=regime,
+        # Los practicantes no tienen vacaciones; siguen en los filtros de Consultas y Trabajadores.
+        regimenes=[o for o in opciones_regimen() if o[0]!='PRACTICANTE']))
 
 
 @never_cache

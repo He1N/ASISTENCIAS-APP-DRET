@@ -498,3 +498,13 @@ y la edición. No cambia la importación de Excel ni los filtros de Consultas.
   ninguno la contiene, el último iniciado antes (o el primero registrado) y se
   anota en la auditoría. Al editar se conserva, salvo que cambie la fecha y
   quede fuera de su rango.
+
+## Edición en el control de registros que vienen de Consultas (diciembre 2026)
+
+Editar y Eliminar en la ficha de vacaciones funcionan igual para los movimientos
+propios y para los que vienen de Consultas o Excel, sin pasar por otra pantalla.
+En los segundos se guarda la justificación y la sincronización actualiza el
+consumo, en una sola transacción y con auditoría y motivo. Los días se calculan
+por fechas. Desde Estado se anula o se reactiva, con permiso de anular. No se
+borran permanentemente. Si el registro ya no es de vacaciones, se corrige en
+Consultas.

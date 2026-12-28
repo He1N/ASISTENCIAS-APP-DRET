@@ -1,0 +1,4 @@
+{% extends 'control/formulario.html' %}
+{% block campos %}<p><strong>{{ cuenta.nombre }}</strong></p>
+{{ block.super }}
+<p class="ayuda">El cambio también se guarda en Consultas (justificación {{ justificacion.pk }}).</p>{% endblock %}

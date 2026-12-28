@@ -1,5 +1,5 @@
 {% extends 'control/vacaciones/base.html' %}
-{% block content %}<h1>Movimiento vinculado a Consultas</h1>
-<p>Para actualizar o anular este consumo, edite la justificación de origen. Así se mantienen iguales el registro y su descuento.</p>
-{% if perms.control.view_justificacion %}<p><a class="boton" href="{% url 'justificacion_detalle' enlace.justificacion_id %}">Ver justificación {{ enlace.justificacion_id }}</a></p>{% endif %}
+{% block content %}<h1>Registro de Consultas</h1>
+<p>{% if enlace.justificacion.tipo_operacion.grupo_especial != 'VACACIONES' %}Este registro ya no es de vacaciones: en Consultas figura como «{{ enlace.justificacion.tipo_operacion.nombre }}» y no descuenta días. Corríjalo allí si es necesario.{% else %}Este registro viene de Consultas y su cuenta no tiene permiso para cambiarlo.{% endif %}</p>
+{% if perms.control.view_justificacion %}<p><a class="boton" href="{% url 'justificacion_detalle' enlace.justificacion_id %}">Abrir el registro en Consultas</a></p>{% endif %}
 <p><a href="{% url 'vacacion_ficha' cuenta.pk %}">Volver al control de vacaciones</a></p>{% endblock %}

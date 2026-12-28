@@ -10,11 +10,12 @@ from django.shortcuts import get_object_or_404, render, redirect
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
-from .models import CuentaVacacion, MovimientoVacacion, EnlaceVacacion, EvidenciaVacacion
+from .models import CuentaVacacion, MovimientoVacacion, EvidenciaVacacion
 from .audit import registrar, snapshot
 from .memorandum import descargar_memorandum
 from .vacaciones import resumen
 from .vacaciones_forms import AltaMovimientoForm, CuentaForm, MovimientoForm
+from .vacaciones_vinculadas import editar_vinculado, eliminar_vinculado, enlace_de
 
 
 @never_cache
@@ -112,6 +113,7 @@ def formatos(request,pk):
 @permission_required('control.change_cuentavacacion',raise_exception=True)
 @require_http_methods(['GET','POST'])
 def editar(request,pk=None,movimiento=None,nuevo=False):
+    if movimiento and (enlace:=enlace_de(pk,movimiento)): return editar_vinculado(request,pk,enlace)
     imprimir = nuevo and request.POST.get('imprimir_memorandum') == '1'
     with transaction.atomic():
         if pk is None and not request.user.has_perm('control.add_cuentavacacion'):
@@ -123,10 +125,6 @@ def editar(request,pk=None,movimiento=None,nuevo=False):
         locked=list(CuentaVacacion.objects.select_for_update().filter(pk__in=ids).order_by('pk'))
         c=get_object_or_404(CuentaVacacion,pk=pk,eliminada=False) if pk else CuentaVacacion()
         obj=(MovimientoVacacion(cuenta=c) if nuevo else get_object_or_404(MovimientoVacacion,pk=movimiento,cuenta=c)) if (movimiento or nuevo) else c
-        if movimiento:
-            enlace=EnlaceVacacion.objects.filter(movimiento=obj).first()
-            if enlace:
-                return render(request,'control/vacaciones/movimiento_enlazado.html',dict(enlace=enlace,cuenta=c,tipo='control_vacaciones'))
         before=snapshot(obj) if obj.pk else None
         Form = AltaMovimientoForm if nuevo else MovimientoForm if movimiento else CuentaForm
         form=Form(request.POST or None,instance=obj)
@@ -205,13 +203,10 @@ def exportar(request,pk=None):
 @permission_required('control.change_cuentavacacion',raise_exception=True)
 @require_http_methods(['GET','POST'])
 def eliminar(request,pk,movimiento=None):
+    if movimiento and (enlace:=enlace_de(pk,movimiento)): return eliminar_vinculado(request,pk,enlace)
     with transaction.atomic():
         cuenta=get_object_or_404(CuentaVacacion.objects.select_for_update(),pk=pk,eliminada=False)
         obj=get_object_or_404(MovimientoVacacion,pk=movimiento,cuenta=cuenta) if movimiento else cuenta
-        if movimiento:
-            enlace=EnlaceVacacion.objects.filter(movimiento=obj).first()
-            if enlace:
-                return render(request,'control/vacaciones/movimiento_enlazado.html',dict(enlace=enlace,cuenta=cuenta,tipo='control_vacaciones'))
         error=None
         if request.method=='POST':
             if request.POST.get('version')!=obj.updated_at.isoformat():

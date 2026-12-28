@@ -94,13 +94,71 @@ class EnlaceVacacionesTests(TestCase):
         self.assertNotIn('Consultas, registro',text)
         self.assertNotIn('OBSERVACIONES',text)
         self.assertTrue(EnlaceVacacion.objects.get(justificacion=suspended).observaciones)
-    def test_edicion_directa_del_control_enlazado_no_modifica_consumo(self):
-        j=self.source();m=j.enlace_vacacion.movimiento
-        self.client.force_login(self.user)
-        for route in ('vacacion_movimiento_editar','vacacion_movimiento_eliminar'):
-            r=self.client.post(reverse(route,args=[self.account.pk,m.pk]),{'version':m.updated_at.isoformat(),'dias':'99'})
-            self.assertContains(r,'Movimiento vinculado a Consultas')
+    def ruta(self,m,accion='editar'):
+        return reverse(f'vacacion_movimiento_{accion}',args=[m.cuenta_id,m.pk])
+    def datos_vinculados(self,m,**extra):
+        form=self.client.get(self.ruta(m)).context['form']
+        data={k:form[k].value() if form[k].value() is not None else '' for k in form.fields}
+        data.update(motivo='Corrección de prueba',**extra);return data
+    def test_editar_enlazado_abre_formulario_y_actualiza_ambos(self):
+        j=self.source();m=j.enlace_vacacion.movimiento;self.client.force_login(self.user)
+        self.assertContains(self.client.get(self.ruta(m)),'Motivo del cambio')
+        r=self.client.post(self.ruta(m),self.datos_vinculados(m,fin='2026-11-05',observaciones='CORREGIDO',cud='00123',periodo='2025'))
+        self.assertRedirects(r,reverse('vacacion_ficha',args=[self.account.pk]))
+        j.refresh_from_db();m.refresh_from_db()
+        self.assertEqual((j.fecha_final,j.observaciones,j.cud),(date(2026,11,5),'CORREGIDO','00123'))
+        self.assertEqual((m.fin,m.dias,m.observaciones,m.cud,m.periodo,m.estado),(date(2026,11,5),5,'CORREGIDO','00123','2025','VIGENTE'))
+        self.assertEqual(MovimientoVacacion.objects.count(),1);self.assertEqual(resumen(self.account)['usado'],5)
+        audit=HistorialCambio.objects.get(entidad='justificacion',accion='editar')
+        self.assertEqual(audit.cambios['motivo_edicion']['despues'],'Corrección de prueba')
+        j.save();m.refresh_from_db();self.assertEqual(m.periodo,'2025')  # otra sincronización lo conserva
+    def test_editar_enlazado_sin_cambios_conserva_cud_de_cada_registro(self):
+        j=self.source(cud='J-01');m=j.enlace_vacacion.movimiento;self.client.force_login(self.user)
+        self.assertEqual(self.client.post(self.ruta(m),self.datos_vinculados(m)).status_code,302)
+        m.refresh_from_db();j.refresh_from_db();self.assertEqual((j.cud,m.cud or ''),('J-01',''))
         self.assertEqual(resumen(self.account)['usado'],3)
+    def test_editar_enlazado_valida_y_no_modifica_consumo(self):
+        j=self.source();m=j.enlace_vacacion.movimiento;self.client.force_login(self.user)
+        half=self.half.pk
+        for extra,campo in [(dict(fin='2026-10-30'),'fin'),(dict(fin=''),'fin'),(dict(tipo_operacion=half),'fin'),
+                            (dict(version='vieja'),'__all__')]:
+            r=self.client.post(self.ruta(m),self.datos_vinculados(m)|extra)
+            self.assertIn(campo,r.context['form'].errors)
+        r=self.client.post(self.ruta(m),self.datos_vinculados(m)|{'motivo':''});self.assertIn('motivo',r.context['form'].errors)
+        self.assertEqual(resumen(self.account)['usado'],3)
+        self.client.post(self.ruta(m),self.datos_vinculados(m,tipo_operacion=half,fin=''))
+        self.assertEqual(resumen(self.account)['usado'],Decimal('.5'))
+    def test_anular_editar_anulado_y_reactivar_desde_el_control(self):
+        j=self.source();m=j.enlace_vacacion.movimiento;self.client.force_login(self.user);url=self.ruta(m,'eliminar')
+        r=self.client.get(url);self.assertNotContains(r,'Eliminar permanentemente')
+        self.assertContains(self.client.post(url,{'version':'vieja'}),'Los datos cambiaron')
+        self.client.post(url,{'version':r.context['version'],'accion':'permanente','confirmar':'ELIMINAR','motivo':'x'})
+        self.assertEqual(resumen(self.account)['usado'],3)
+        self.assertEqual(self.client.post(url,{'version':r.context['version']}).status_code,302)
+        j.refresh_from_db();self.assertTrue(j.anulada);self.assertTrue(j.motivo_anulacion);self.assertEqual(j.anulada_by,self.user)
+        self.assertEqual(resumen(self.account)['usado'],0)
+        self.assertRedirects(self.client.get(url),reverse('vacacion_ficha',args=[self.account.pk]))
+        self.client.post(self.ruta(m),self.datos_vinculados(m,observaciones='SUSPENDIDO',fin='2026-11-02'))
+        m.refresh_from_db();self.assertEqual((m.estado,m.observaciones,m.dias),('ANULADO','SUSPENDIDO',2))
+        self.client.post(self.ruta(m),self.datos_vinculados(m,estado='VIGENTE'))
+        j.refresh_from_db();m.refresh_from_db()
+        self.assertFalse(j.anulada);self.assertEqual(j.motivo_anulacion,'');self.assertIsNone(j.anulada_at)
+        self.assertEqual(m.estado,'VIGENTE');self.assertEqual(resumen(self.account)['usado'],2)
+        self.assertTrue(HistorialCambio.objects.filter(entidad='justificacion',accion='reactivar').exists())
+    def test_enlazado_respeta_permisos_y_operacion_ajena(self):
+        from django.contrib.auth.models import Permission
+        j=self.source();m=j.enlace_vacacion.movimiento
+        u=get_user_model().objects.create_user('limitado',password='clave-ficticia')
+        def dar(*codes): u.user_permissions.add(*Permission.objects.filter(codename__in=codes));self.client.force_login(get_user_model().objects.get(pk=u.pk))
+        dar('view_cuentavacacion','change_cuentavacacion')
+        for accion in ('editar','eliminar'):
+            self.assertContains(self.client.post(self.ruta(m,accion),{'version':'x'}),'no tiene permiso para cambiarlo')
+        dar('change_justificacion')
+        self.client.post(self.ruta(m),self.datos_vinculados(m,estado='ANULADO'))
+        j.refresh_from_db();self.assertFalse(j.anulada)
+        j.tipo_operacion=TipoOperacion.objects.create(nombre='Otra operación',requiere_fecha_final=False);j.save()
+        self.client.force_login(self.user)
+        self.assertContains(self.client.get(self.ruta(m)),'ya no es de vacaciones')
     def test_formulario_web_informa_descontado_y_anula(self):
         self.client.force_login(self.user)
         r=self.client.post(reverse('justificacion_nueva'),dict(trabajador=self.worker.pk,periodo=self.period.pk,

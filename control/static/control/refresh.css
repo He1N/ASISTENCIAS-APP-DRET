@@ -99,17 +99,6 @@
 .vac-pendientes-anio dd { font-size:1.1rem; }
 .vac-pendientes-anio:empty { display:none; }
 @media (max-width:760px) { .vac-totales { grid-template-columns:repeat(3,minmax(0,1fr)); } .vac-totales>div { padding:.6rem .7rem; } }
-/* Lista: compacta para que quepan todos los años junto a la columna fija de acciones */
-.vacaciones-ui .vac-table.vac-lista :is(th,td) { padding:.75rem .45rem; min-width:0; }
-.vacaciones-ui .vac-table.vac-lista :is(th,td):first-child { padding-left:1rem; }
-.vacaciones-ui .fixed-table-container .vac-table.vac-lista thead th { padding-top:.6rem; padding-bottom:.6rem; vertical-align:bottom; }
-.vacaciones-ui .fixed-table-container .vac-table.vac-lista thead th .th-inner { padding:0 .45rem; white-space:normal; overflow:visible; letter-spacing:.02em; line-height:1.3; }
-.vacaciones-ui .vac-table.vac-lista .vac-name { min-width:165px; }
-.vacaciones-ui .vac-table.vac-lista .vac-row-actions { gap:.3rem; }
-.vac-anio-titulo { display:block; font-weight:500; }
-.vacaciones-ui .fixed-table-container .vac-table.vac-lista thead th:first-child .th-inner { padding-left:1rem; }
-.vacaciones-ui .vac-table.vac-lista thead th { padding-left:0; padding-right:0; }
-.vacaciones-ui .vac-table.vac-lista thead th:first-child { padding-left:0; }
 
 /* Importar Excel */
 .imp-zona { position:relative; display:flex; flex-direction:column; align-items:center; gap:.4rem; padding:2.2rem 1rem; border:2px dashed #a9bfd4; border-radius:12px; background:#f7fafd; color:#174f7c; text-align:center; cursor:pointer; overflow-wrap:anywhere; }

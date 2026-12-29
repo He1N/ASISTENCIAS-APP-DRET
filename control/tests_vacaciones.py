@@ -12,6 +12,7 @@ from django.core.management import call_command, CommandError
 from django.contrib.auth.models import Group, Permission
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone as dj_timezone
 from openpyxl import load_workbook
 from .models import CuentaVacacion, MovimientoVacacion, Trabajador, Justificacion, TipoOperacion, TipoDocumento, PeriodoAsistencia
 from .vacaciones import resumen
@@ -373,7 +374,8 @@ class ControlVacacionesTests(TestCase):
         data = {'cuenta': self.account.pk, 'periodo': '2026',
                 'inicio': '2026-11-19', 'fin': '2026-11-19', 'dias': '', 'cud': '00123'}
         self.assertEqual(self.client.post(url, {**data, 'fin': '2026-11-18'}).status_code, 200)
-        self.assertEqual(self.client.post(url, {**data, 'periodo': '2027'}).status_code, 200)
+        siguiente = str(dj_timezone.localdate().year + 1)  # aún no disponible
+        self.assertEqual(self.client.post(url, {**data, 'periodo': siguiente}).status_code, 200)
         self.assertFalse(MovimientoVacacion.objects.exists())
         self.assertEqual(self.client.post(url, data).status_code, 302)
         movimiento = MovimientoVacacion.objects.get()
@@ -419,6 +421,33 @@ class ControlVacacionesTests(TestCase):
                 self.assertNotIn('{{', texto)
         self.assertEqual(MovimientoVacacion.objects.count(), 1)
         self.assertEqual(MovimientoVacacion.objects.get().dias, Decimal('0.5'))
+
+    def test_periodos_de_alta_incluyen_el_anio_en_curso_sin_cambiar_codigo(self):
+        from .vacaciones_forms import AltaMovimientoForm
+        for ahora, ultimo in [(datetime(2026, 12, 21, 15, tzinfo=timezone.utc), '2026'),
+                              (datetime(2027, 1, 1, 15, tzinfo=timezone.utc), '2027')]:
+            with patch('django.utils.timezone.now', return_value=ahora):
+                anios = [valor for valor, _ in AltaMovimientoForm().fields['periodo'].choices if valor]
+            self.assertEqual(anios[0], '2024')
+            self.assertEqual(anios[-1], ultimo)
+            self.assertNotIn(str(int(ultimo) + 1), anios)
+
+    def test_memorandum_usa_el_anio_del_documento_en_el_cud(self):
+        from .memorandum import descargar_memorandum
+        from .vacaciones_word import w
+
+        def texto_de(movimiento):
+            with ZipFile(BytesIO(descargar_memorandum(movimiento).content)) as archivo:
+                doc = ET.fromstring(archivo.read('word/document.xml'))
+            return ''.join(n.text or '' for n in doc.iter(w('t')))
+
+        with patch('django.utils.timezone.now', return_value=datetime(2027, 1, 5, 15, tzinfo=timezone.utc)):
+            nuevo = MovimientoVacacion.objects.create(cuenta=self.account, codigo='05', dias=1, cud='03456',
+                inicio=date(2027, 1, 10), fin=date(2027, 1, 10), periodo='2027')
+            completo = MovimientoVacacion.objects.create(cuenta=self.account, codigo='05', dias=1, cud='2025003100999',
+                inicio=date(2027, 1, 11), fin=date(2027, 1, 11), periodo='2027')
+        self.assertIn('CUD. N° 20270031003456', texto_de(nuevo))
+        self.assertIn('CUD. N° 2025003100999', texto_de(completo))
 
     def test_saldo_y_observaciones_en_ambos_formatos_e_integrado(self):
         from .vacaciones_word import generar_docx,generar_integrado,anios_disponibles

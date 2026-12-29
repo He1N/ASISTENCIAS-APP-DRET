@@ -1,4 +1,5 @@
 """Descarga editable del memorándum de vacaciones a partir del movimiento guardado."""
+import re
 from io import BytesIO
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -10,15 +11,22 @@ from django.utils.http import content_disposition_header
 
 from .vacaciones_word import MONTHS, num
 
-PREFIJO_CUD = '202600310'
+SUFIJO_PREFIJO_CUD = '00310'
+CUD_COMPLETO = re.compile(r'^\d{4}' + SUFIJO_PREFIJO_CUD)
+
+
+def prefijo_cud(anio):
+    """Prefijo del CUD institucional: año del documento + código de la dependencia."""
+    return f'{anio}{SUFIJO_PREFIJO_CUD}'
 
 
 def descargar_memorandum(movimiento):
     fecha = timezone.localdate(movimiento.created_at)
     unidad = 'día' if movimiento.dias == 1 else 'días'
     cud = movimiento.cud or '...'
-    if not cud.startswith(PREFIJO_CUD):
-        cud = PREFIJO_CUD + cud
+    # Un CUD ya completo (de cualquier año) no se vuelve a prefijar.
+    if not CUD_COMPLETO.match(cud):
+        cud = prefijo_cud(fecha.year) + cud
     variables = {
         'NOMBRE': movimiento.cuenta.nombre,
         'CUD': cud,

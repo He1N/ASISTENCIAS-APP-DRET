@@ -486,6 +486,27 @@ Permitir que quien puede subir evidencia también pueda reemplazarla o
 eliminarla desde la ficha, con auditoría y confirmación para eliminar.
 Eliminar el adjunto conserva el movimiento de vacaciones.
 
+## 34. Regla vigente de Ley 276: solo cuenta el año en curso (21/12/2026)
+
+Indicación de la jefatura: cada trabajador DEC. LEG. 276 dispone de 3 días de
+permiso por Ley 276 al año, y el cálculo considera únicamente el año en curso.
+Los años anteriores no se acumulan ni generan deuda o exceso en el año actual.
+En la sección LEY 276 (listado, ficha y Excel):
+- Días asignados: 3 por el año en curso.
+- Días usados: suma de los movimientos 09 vigentes cuya fecha (inicio, si no
+  fin, si no fecha del documento) cae en el año en curso. Anulados no cuentan.
+- Días restantes: asignados menos usados. Los registros de otros años se
+  muestran con descuento 0 para el año en curso.
+El año cambia solo el 1 de enero (hora de Lima); no se requiere intervención.
+Esta regla sustituye la acumulación por años con asignación (§26) y el total
+manual (§30) en la sección LEY 276. El campo de total manual de Editar ficha
+queda sin efecto en esa sección hasta que la jefatura decida si se retira.
+
+Años en formularios: las opciones de periodo al agregar un movimiento van de 2024
+al año en curso y se amplían solas el 1 de enero. El CUD del memorándum se
+antepone con el año del documento y el código 00310 (p. ej. 2027 + 00310); un
+CUD que ya empieza con cuatro dígitos y 00310 no se vuelve a prefijar.
+
 ## Nueva justificación: captura rápida (diciembre 2026)
 
 Sustituye lo indicado en 3.4, 5.2 y 8 sobre elegir el periodo a mano en el alta

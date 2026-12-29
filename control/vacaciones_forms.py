@@ -1,6 +1,7 @@
 from decimal import Decimal
 from uuid import uuid4
 from django import forms
+from django.utils import timezone
 from .forms import EstiloForm
 from .models import CuentaVacacion, MovimientoVacacion
 
@@ -49,8 +50,8 @@ class CuentaForm(EstiloForm):
 
 class AltaMovimientoForm(EstiloForm):
     token_alta = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4, required=False)
-    periodo = forms.ChoiceField(choices=[('', 'Seleccione un periodo')] +
-                                [(str(year), str(year)) for year in range(2024, 2027)])
+    # Los años se completan en __init__ para que el año nuevo aparezca solo el 1 de enero.
+    periodo = forms.ChoiceField(choices=[('', 'Seleccione un periodo')])
 
     class Meta:
         model = MovimientoVacacion
@@ -60,6 +61,8 @@ class AltaMovimientoForm(EstiloForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['cuenta'].queryset = CuentaVacacion.objects.filter(eliminada=False)
+        self.fields['periodo'].choices = [('', 'Seleccione un periodo')] + [
+            (str(year), str(year)) for year in range(2024, timezone.localdate().year + 1)]
         self.fields['inicio'].required = True
         self.fields['fin'].required = True
         self.fields['dias'].min_value = Decimal('0')

@@ -13,7 +13,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 from .models import CuentaVacacion, MovimientoVacacion, EvidenciaVacacion
 from .audit import registrar, snapshot
 from .memorandum import descargar_memorandum
-from .vacaciones import resumen
+from .vacaciones import anios_con_asignacion, pendientes_por_anio, resumen
 from .vacaciones_forms import AltaMovimientoForm, CuentaForm, MovimientoForm
 from .vacaciones_vinculadas import editar_vinculado, eliminar_vinculado, enlace_de
 
@@ -31,8 +31,10 @@ def lista(request):
     if q: qs=qs.filter(Q(nombre__icontains=q)|Q(dni__contains=q))
     page=Paginator(qs,25).get_page(request.GET.get('page'))
     rows=[resumen(c) for c in page]
+    anios=anios_con_asignacion()
+    for r in rows: r['pendientes']=pendientes_por_anio(r,anios)
     return render(request,'control/vacaciones/lista.html',dict(titulo='Control de vacaciones',tipo='control_vacaciones',
-        pagina=page,filas=rows,q=q,regimen_laboral=regime,
+        pagina=page,filas=rows,anios_pendientes=anios,q=q,regimen_laboral=regime,
         # Los practicantes no tienen vacaciones; siguen en los filtros de Consultas y Trabajadores.
         regimenes=[o for o in opciones_regimen() if o[0]!='PRACTICANTE']))
 
@@ -44,6 +46,7 @@ def lista(request):
 def ficha(request,pk):
     c=get_object_or_404(CuentaVacacion,pk=pk,eliminada=False)
     r=resumen(c)
+    r['pendientes']=pendientes_por_anio(r,anios_con_asignacion())
     movimientos = [fila for fila in r['filas'] if fila['codigo'] != '09']
     etiquetas={'05':'Vacaciones','32':'Media jornada'}
     anios=sorted({fila['periodo'] or '__sin__' for fila in movimientos},reverse=True)

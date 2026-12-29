@@ -173,3 +173,18 @@ class EnlaceVacacionesTests(TestCase):
         r=self.client.get(reverse('vacacion_lista'))
         self.assertNotContains(r,'PRACTICANTE');self.assertContains(r,'DEC. LEG. 276')
         self.assertContains(self.client.get(reverse('consultas')),'PRACTICANTE')
+    def test_pendiente_por_anio_sigue_a_las_asignaciones(self):
+        self.client.force_login(self.user)
+        otra=CuentaVacacion.objects.create(nombre='OTRA FICHA',dni='00000999',asignaciones={'2025':'30','2026':'30','2027':None,'2028':'0'})
+        CuentaVacacion.objects.create(nombre='ELIMINADA',dni='00000998',asignaciones={'2029':'30'},eliminada=True)
+        MovimientoVacacion.objects.create(cuenta=otra,codigo='05',dias=35,inicio=date(2026,1,1),fin=date(2026,2,4))
+        lista=reverse('vacacion_lista');r=self.client.get(lista)
+        self.assertEqual(r.context['anios_pendientes'],['2025','2026'])
+        fila=next(f for f in r.context['filas'] if f['cuenta']==otra)
+        self.assertEqual(fila['pendientes'],[('2025',0),('2026',25)])
+        propia=next(f for f in r.context['filas'] if f['cuenta']==self.account)
+        self.assertEqual(propia['pendientes'],[('2025',None),('2026',2)])
+        self.assertContains(self.client.get(reverse('vacacion_ficha',args=[self.account.pk])),'sin asignar')
+        otra.asignaciones['2027']='30';otra.save()  # un año nuevo aparece sin tocar el código
+        self.assertContains(self.client.get(lista),'Días pendientes de 2027')
+        self.assertContains(self.client.get(reverse('vacacion_ficha',args=[otra.pk])),'Pendiente 2027')

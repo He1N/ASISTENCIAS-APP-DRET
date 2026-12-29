@@ -44,6 +44,19 @@ def asignacion_ley276_automatica(cuenta):
     return Decimal(3)*sum(str(y).isdigit() and v is not None and decimal(v)>0 for y,v in cuenta.asignaciones.items())
 
 
+def anios_con_asignacion():
+    """Años con días asignados en alguna ficha vigente; las columnas siguen a los datos."""
+    from .models import CuentaVacacion
+    return sorted({y for a in CuentaVacacion.objects.filter(eliminada=False).values_list('asignaciones', flat=True)
+                   for y, v in a.items() if str(y).isdigit() and v is not None and decimal(v) > 0})
+
+
+def pendientes_por_anio(r, anios):
+    """Pendiente de cada año; None si la ficha no tiene asignación ese año."""
+    asignado = r['cuenta'].asignaciones
+    return [(y, r['por_anio'].get(y) if asignado.get(y) is not None else None) for y in anios]
+
+
 def resumen(cuenta):
     rows = detalle(cuenta)
     total = sum((decimal(v) for v in cuenta.asignaciones.values() if v is not None), Decimal(0))

@@ -92,3 +92,21 @@
   .botones-documento { grid-template-columns:repeat(2,1fr); }
   .formulario-justificacion { grid-template-columns:1fr; }
 }
+
+/* Ficha de vacaciones: totales arriba y pendiente de cada año debajo */
+.vac-totales { grid-template-columns:repeat(3,minmax(0,1fr)); margin-bottom:.8rem; }
+.vac-pendientes-anio { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); }
+.vac-pendientes-anio dd { font-size:1.1rem; }
+.vac-pendientes-anio:empty { display:none; }
+@media (max-width:760px) { .vac-totales { grid-template-columns:repeat(3,minmax(0,1fr)); } .vac-totales>div { padding:.6rem .7rem; } }
+/* Lista: compacta para que quepan todos los años junto a la columna fija de acciones */
+.vacaciones-ui .vac-table.vac-lista :is(th,td) { padding:.75rem .45rem; min-width:0; }
+.vacaciones-ui .vac-table.vac-lista :is(th,td):first-child { padding-left:1rem; }
+.vacaciones-ui .fixed-table-container .vac-table.vac-lista thead th { padding-top:.6rem; padding-bottom:.6rem; vertical-align:bottom; }
+.vacaciones-ui .fixed-table-container .vac-table.vac-lista thead th .th-inner { padding:0 .45rem; white-space:normal; overflow:visible; letter-spacing:.02em; line-height:1.3; }
+.vacaciones-ui .vac-table.vac-lista .vac-name { min-width:165px; }
+.vacaciones-ui .vac-table.vac-lista .vac-row-actions { gap:.3rem; }
+.vac-anio-titulo { display:block; font-weight:500; }
+.vacaciones-ui .fixed-table-container .vac-table.vac-lista thead th:first-child .th-inner { padding-left:1rem; }
+.vacaciones-ui .vac-table.vac-lista thead th { padding-left:0; padding-right:0; }
+.vacaciones-ui .vac-table.vac-lista thead th:first-child { padding-left:0; }

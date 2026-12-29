@@ -188,3 +188,29 @@ class EnlaceVacacionesTests(TestCase):
         otra.asignaciones['2027']='30';otra.save()  # un año nuevo aparece sin tocar el código
         self.assertContains(self.client.get(lista),'Días pendientes de 2027')
         self.assertContains(self.client.get(reverse('vacacion_ficha',args=[otra.pk])),'Pendiente 2027')
+    def test_excel_trae_pendiente_de_cada_anio_sin_mover_datos_historicos(self):
+        from openpyxl import load_workbook
+        self.client.force_login(self.user)
+        CuentaVacacion.objects.all().delete()
+        c=CuentaVacacion.objects.create(nombre='FICHA HISTORICA',dni='00000777',regimen_laboral='CAS',
+            asignaciones={'2022':'29','2023':'30','2024':'30','2025':'30','2026':'30','2027':None},
+            origen={'valores':{'19':7,'20':8,'27':9,'28':24,'30':100,'31':0,'33':'NOTA'}})
+        CuentaVacacion.objects.create(nombre='SIN 2026',dni='00000778',regimen_laboral='CAS',asignaciones={'2025':'30'})
+        MovimientoVacacion.objects.create(cuenta=c,codigo='05',dias=108,inicio=date(2026,1,1),fin=date(2026,4,18))
+        url=reverse('vacacion_exportar')
+        data=self.client.get(url).content
+        ws=load_workbook(BytesIO(data),data_only=True)['Resumen'];formulas=load_workbook(BytesIO(data))['Resumen']
+        self.assertEqual([x.value for x in ws['T4:X4'][0]],[2022,2023,2024,2025,2026])
+        fila=next(r for r in range(5,7) if ws[f'A{r}'].value=='00000777')
+        self.assertEqual([x.value for x in ws[f'T{fila}:X{fila}'][0]],[0,0,0,11,30])
+        self.assertEqual(formulas[f'X{fila}'].value,f'=MAX(0,L{fila}-MAX(0,R{fila}-SUM(H{fila}:K{fila})))')
+        self.assertIn('T2:X2',[str(m) for m in ws.merged_cells.ranges]);self.assertEqual(ws['T2'].value,'Pendientes')
+        # Bloque histórico: mismas cifras, desplazadas con sus títulos y fórmulas.
+        self.assertEqual((ws['Y4'].value,ws[f'Y{fila}'].value,ws[f'Z{fila}'].value),(2022,7,8))
+        self.assertEqual(formulas[f'AH{fila}'].value,f'=SUM(Y{fila}:AG{fila})')
+        self.assertEqual(ws.auto_filter.ref,'A4:AM6')
+        libro=load_workbook(BytesIO(self.client.get(url,{'agrupar_regimen':'1'}).content),data_only=True)['CAS']
+        self.assertEqual([x.value for x in libro[3]][6:],[f'Pendiente {y}' for y in range(2022,2027)])
+        self.assertEqual([x.value for x in libro[4]][6:],[0,0,0,11,30])
+        self.assertEqual([x.value for x in libro[5]][6:],[None,None,None,30,None])
+        self.assertEqual([x.value for x in libro[6]][6:],[0,0,0,41,30])

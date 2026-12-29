@@ -122,7 +122,9 @@ def exportar_control(results):
         dimension=sheet.find(tag('dimension'))
         if dimension is not None: dimension.set('ref',f'A1:{"AH" if name=="Resumen" else "BD"}{max(header,len(records)+header)}')
         normalizar_hoja(sheet)
-        if name=='Resumen': ampliar_resumen(sheet,summary,package)
+        if name=='Resumen':
+            ampliar_resumen(sheet,summary,package)
+            pendientes_por_columna(sheet,summary)
         package[key]=E.tostring(sheet,encoding='unicode')
     out=BytesIO()
     with ZipFile(out,'w',ZIP_DEFLATED) as z:
@@ -221,3 +223,65 @@ def ampliar_resumen(sheet,results,package):
         auto=E.Element(tag('autoFilter'));sheet.insert(list(sheet).index(sheet.find(tag('mergeCells'))),auto)
     auto.set('ref',f'A4:AJ{max(4,len(results)+4)}')
     sheet.find(tag('dimension')).set('ref',f'A1:AJ{max(4,len(results)+4)}')
+
+
+def pendientes_por_columna(sheet,results):
+    """Una columna «Pendientes» por año con asignación, en lugar de solo 2024 y 2025.
+
+    La plantilla trae T:U; lo que está a su derecha se desplaza sin cambiar
+    su contenido. H:P son las asignaciones 2022-2030 y R los días usados.
+    """
+    import re
+    from openpyxl.formula.tokenizer import Tokenizer
+    from openpyxl.utils.cell import column_index_from_string
+    from .vacaciones import anios_con_asignacion
+    primera,ultima=20,21
+    anios=sorted({2024,2025}|{int(y) for y in anios_con_asignacion() if 2022<=int(y)<=2030})
+    extra=len(anios)-2
+    def mover_ref(ref):
+        def cambio(match):
+            col=column_index_from_string(match[2])
+            return f'{match[1]}{column(col+extra if col>ultima else col)}{match[3]}{match[4]}'
+        return re.sub(r'(\$?)([A-Z]+)(\$?)([0-9]+)',cambio,ref)
+    def mover_formula(formula):
+        tokens=Tokenizer('='+formula).items
+        for token in tokens:
+            if token.type=='OPERAND' and token.subtype=='RANGE' and '!' not in token.value: token.value=mover_ref(token.value)
+        return ''.join(token.value for token in tokens)
+    data=sheet.find(tag('sheetData'))
+    for row in data:
+        row.set('spans',f'1:{36+extra}')
+        for c in row:
+            c.set('r',mover_ref(c.get('r')))
+            f=c.find(tag('f'))
+            if f is not None and f.text: f.text=mover_formula(f.text)
+    for node in sheet.iter():
+        for attr in ('ref','sqref'):
+            if node.tag!=tag('c') and attr in node.attrib: node.set(attr,mover_ref(node.get(attr)))
+    # El título «Pendientes» abarca todas las columnas de año.
+    for merge in sheet.find(tag('mergeCells')):
+        if merge.get('ref')=='T2:U2': merge.set('ref',f'T2:{column(ultima+extra)}2')
+    cols=sheet.find(tag('cols'))
+    for c in list(cols):
+        if int(c.get('min'))>ultima:
+            for key in ('min','max'): c.set(key,str(int(c.get(key))+extra))
+        elif int(c.get('min'))>=primera: cols.remove(c)
+    E.SubElement(cols,tag('col'),{'min':str(primera),'max':str(ultima+extra),'width':'8.6','customWidth':'1'})
+    cols[:]=sorted(cols,key=lambda c:int(c.get('min')))
+    for row in data:
+        n=int(row.get('r'))
+        actuales={c.get('r'):c for c in row}
+        base=actuales.get(f'T{n}')
+        estilo=base.get('s') if base is not None else None
+        for ref in (f'T{n}',f'U{n}'):
+            if ref in actuales and n>=4: row.remove(actuales[ref])
+        for i,anio in enumerate(anios):
+            col=primera+i
+            if n==4: row.append(cell(n,col,anio,estilo))
+            elif 5<=n<5+len(results):
+                asignado=column(8+anio-2022)
+                previos=f'-SUM(H{n}:{column(7+anio-2022)}{n})' if anio>2022 else ''
+                row.append(cell(n,col,results[n-5]['por_anio'].get(str(anio),0),estilo,
+                                f'MAX(0,{asignado}{n}-MAX(0,R{n}{previos}))'))
+            elif n==2 and col>ultima: row.append(cell(n,col,None,estilo))
+        row[:]=sorted(row,key=lambda c:column_index_from_string(re.sub('[0-9]','',c.get('r'))))

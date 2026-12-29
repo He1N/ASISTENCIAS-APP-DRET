@@ -99,15 +99,17 @@ def libro_agrupado(sheets):
 
 
 def exportar_vacaciones_agrupadas(results):
+    from .vacaciones import anios_con_asignacion, pendientes_por_anio
+    anios=anios_con_asignacion()
     groups={}
     for r in results:groups.setdefault(r['cuenta'].regimen_laboral or 'Sin régimen informado',[]).append(r)
     sheets=[]
     for regime,items in sorted(groups.items()):
         ordered=sorted(items,key=lambda r:r['cuenta'].nombre)
         sheets.append(dict(nombre=regime,titulo='CONTROL DE VACACIONES',regimen=regime,
-            headers=['DNI','Trabajador','Régimen laboral','Programado','Usado','Saldo','Pendiente 2024','Pendiente 2025'],
-            widths=[12,42,22,14,12,12,17,17],totales=[4,5,6,7,8],
-            rows=[[r['cuenta'].dni,r['cuenta'].nombre,regime,r['programado'],r['usado'],r['pendiente'],r['por_anio'].get('2024',0),r['por_anio'].get('2025',0)] for r in ordered]))
+            headers=['DNI','Trabajador','Régimen laboral','Programado','Usado','Saldo',*[f'Pendiente {y}' for y in anios]],
+            widths=[12,42,22,14,12,12]+[12]*len(anios),totales=list(range(4,7+len(anios))),
+            rows=[[r['cuenta'].dni,r['cuenta'].nombre,regime,r['programado'],r['usado'],r['pendiente'],*[dias for _,dias in pendientes_por_anio(r,anios)]] for r in ordered]))
         movements=[[r['cuenta'].dni,r['cuenta'].nombre,m['periodo'],m['codigo'],m['inicio'],m['fin'],m['dias'],m['observaciones']]
             for r in ordered for m in r['filas'] if m['estado']=='VIGENTE' and m['codigo']!='09']
         sheets.append(dict(nombre='Detalle '+regime,titulo='MOVIMIENTOS DE VACACIONES',regimen=regime,

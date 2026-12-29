@@ -110,3 +110,50 @@
 .vacaciones-ui .fixed-table-container .vac-table.vac-lista thead th:first-child .th-inner { padding-left:1rem; }
 .vacaciones-ui .vac-table.vac-lista thead th { padding-left:0; padding-right:0; }
 .vacaciones-ui .vac-table.vac-lista thead th:first-child { padding-left:0; }
+
+/* Importar Excel */
+.imp-zona { position:relative; display:flex; flex-direction:column; align-items:center; gap:.4rem; padding:2.2rem 1rem; border:2px dashed #a9bfd4; border-radius:12px; background:#f7fafd; color:#174f7c; text-align:center; cursor:pointer; overflow-wrap:anywhere; }
+.imp-zona:hover, .imp-zona-encima { background:#eaf3fb; border-color:#2377b3; }
+.imp-zona-lista { border-style:solid; border-color:#2377b3; }
+.imp-zona-error { border-color:#8d1d20; }
+.imp-zona input[type=file] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.imp-zona:focus-within { outline:3px solid #8a6200; outline-offset:2px; }
+.imp-subir .acciones { margin-top:1.1rem; }
+.imp-avanzadas { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:0 1rem; }
+.imp-hojas label { display:flex; gap:.6rem; align-items:center; padding:.7rem .2rem; }
+.app-shell :is(.imp-hojas,.imp-opcion) input { flex:none; width:1.1rem; height:1.1rem; min-height:0; margin:0; }
+.imp-archivo { color:#4b596b; overflow-wrap:anywhere; }
+.imp-resumen { display:flex; flex-wrap:wrap; gap:.7rem; padding:0; margin:1rem 0; list-style:none; }
+.imp-resumen li { padding:.7rem 1.1rem; background:#fff; border:1px solid #d5dfe9; border-radius:10px; }
+.imp-resumen strong { font-size:1.35rem; margin-right:.25rem; }
+.imp-resumen .imp-ok strong { color:#1c6b42; }
+.imp-resumen .imp-duda { border-color:#d9a441; background:#fff9ec; }
+.imp-seccion { margin:1rem 0; padding:1rem 1.2rem; background:#fff; border:1px solid #d5dfe9; border-radius:12px; }
+.imp-seccion h2 { margin:0 0 .4rem; font-size:1.1rem; }
+.imp-seccion>summary { font-weight:650; cursor:pointer; }
+.imp-seccion ul { padding-left:1.2rem; }
+.imp-pendientes { border-color:#d9a441; }
+.imp-duda-item { display:grid; grid-template-columns:1fr 1fr; gap:.4rem 1.5rem; padding:.9rem 0; border-top:1px solid #e6ecf2; }
+.imp-duda-item p { margin:.2rem 0; }
+.imp-duda-item label { display:block; margin-bottom:.3rem; }
+.imp-duda-item select { width:100%; }
+.imp-duda-item .imp-opcion { display:flex; align-items:center; gap:.5rem; margin:.5rem 0 0; }
+.imp-fecha { display:flex; flex-wrap:wrap; gap:.5rem; }
+.app-shell .imp-fecha input { flex:0 1 190px; width:auto; }
+.imp-titulo { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.6rem; padding-bottom:.7rem; }
+.imp-titulo h2 { margin:0; }
+.imp-tabla { width:100%; border-collapse:collapse; font-size:.88rem; }
+.imp-tabla th { text-align:left; padding:.5rem .6rem; border-bottom:2px solid #d5dfe9; }
+.imp-tabla td { padding:.5rem .6rem; border-bottom:1px solid #e6ecf2; vertical-align:top; }
+.imp-tabla small { display:block; color:#4b596b; }
+.imp-tabla input[type=checkbox] { width:1.15rem; height:1.15rem; min-height:0; }
+.imp-barra { position:sticky; bottom:0; z-index:5; display:flex; flex-wrap:wrap; gap:.7rem; padding:.9rem 0; background:linear-gradient(transparent,#f4f7fb 25%); }
+@media screen {
+  :root[data-theme=dark] :is(.imp-seccion,.imp-resumen li,.imp-zona) { background:#1b2635; border-color:#5b7188; color:#dce7f2; }
+  :root[data-theme=dark] .imp-resumen .imp-duda, :root[data-theme=dark] .imp-pendientes { border-color:#d9a441; }
+  :root[data-theme=dark] .imp-resumen .imp-ok strong { color:#7fd3a4; }
+  :root[data-theme=dark] :is(.imp-tabla small,.imp-archivo) { color:#afc1d5; }
+  :root[data-theme=dark] :is(.imp-tabla td,.imp-tabla th,.imp-duda-item) { border-color:#33465c; }
+  :root[data-theme=dark] .imp-barra { background:linear-gradient(transparent,#111b28 25%); }
+}
+@media (max-width:700px) { .imp-duda-item { grid-template-columns:1fr; } }

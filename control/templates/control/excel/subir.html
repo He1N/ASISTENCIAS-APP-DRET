@@ -1,7 +1,15 @@
-{% extends 'control/base.html' %}
-{% block content %}<h1>Importar Excel</h1><p>Seleccione un XLSX y el periodo administrativo. La carga no crea justificaciones; primero se revisan hojas y filas. El archivo original no se conserva.</p>
-<form method="post" enctype="multipart/form-data" class="formulario" novalidate>{% csrf_token %}{{ form.non_field_errors }}
-{% for field in form %}{% if not field.name|slice:':4' == 'col_' %}<div class="campo"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}
-<details {% if form.errors %}open{% endif %}><summary>Mapeo de columnas (opcional)</summary><p>Se detectan los encabezados de las dos filas indicadas. Si varían o son ambiguos, indique letras entre A y BL. Solo se interpretan las columnas mapeadas.</p>
-{% for field in form %}{% if field.name|slice:':4' == 'col_' %}<div class="campo"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</details>
-<button type="submit">Leer archivo y seleccionar hoja</button></form>{% endblock %}
+{% extends 'control/base.html' %}{% load static %}
+{% block content %}<h1>Importar Excel</h1>
+<form method="post" enctype="multipart/form-data" class="formulario imp-subir" novalidate data-subir>{% csrf_token %}{{ form.non_field_errors }}
+<label class="imp-zona{% if form.archivo.errors %} imp-zona-error{% endif %}" for="{{ form.archivo.id_for_label }}">
+  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M12 18v-6m-2.5 2.5L12 12l2.5 2.5"/></svg>
+  <strong data-nombre>Elija el archivo de Excel o arrástrelo aquí</strong>
+  <span class="ayuda">Archivo .xlsx de hasta {{ form.limite }}</span>
+  {{ form.archivo }}
+</label>{{ form.archivo.errors }}
+{% if mostrar_avanzadas %}<details open><summary>Indicar dónde están los datos</summary>
+<p class="ayuda">Complete solo lo necesario y vuelva a elegir el archivo. En las columnas escriba la letra que muestra Excel.</p>
+<div class="imp-avanzadas">{% for field in avanzadas %}<div class="campo"><label for="{{ field.id_for_label }}">{{ field.label }}{% if field.name|slice:':4' == 'col_' %} (columna){% endif %}</label>{{ field }}{{ field.errors }}</div>{% endfor %}</div></details>{% endif %}
+<div class="acciones"><button type="submit" data-enviar>Continuar</button></div>
+<p class="ayuda">Antes de guardar podrá revisar los registros.</p></form>{% endblock %}
+{% block scripts %}<script src="{% static 'control/importar.js' %}" defer></script>{% endblock %}

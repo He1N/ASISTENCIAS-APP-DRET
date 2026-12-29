@@ -105,11 +105,10 @@ genera un aviso informativo sin inventar el valor faltante ni presumir un turno.
 CUD es opcional, textual, sin unicidad global y conserva ceros/guiones/formato.
 Fecha de recepción es opcional y distinta de movimiento, final y captura.
 
-El periodo se elige explícitamente. Si está cerrado/procesado, se avisa y se puede
-guardar sin reabrirlo. Cuando hay corte conocido se compara la captura real para
-mostrar Tardío; sin corte verificable se muestra Sin determinar. En registros Excel
-existentes la tardanza es Importado / sin determinar. El movimiento fuera de rango
-exige motivo de excepción, conservado en auditoría; no se reasigna el periodo.
+El periodo no se pide: se asigna según la fecha de movimiento. Si ninguno la contiene,
+se usa el anterior más cercano y queda en la auditoría. Si está cerrado/procesado, se
+avisa y se guarda sin reabrirlo. En registros Excel la tardanza es Importado / sin
+determinar.
 
 Guardar abre el detalle; Guardar y registrar otro abre una nueva entrada. Fechas y
 usuario de captura se asignan en servidor. No representan aprobación administrativa.
@@ -138,36 +137,15 @@ incluso para Vacaciones 1/2 Jornada.
 
 ## Importar Excel
 
-1. Entrar en Importar Excel, elegir archivo y periodo explícito. Por defecto se
-   inspeccionan encabezados en filas 2/3 y datos desde fila 5. Ajustar filas o letras
-   de columnas en Mapeo si la fuente cambió. Cargar no guarda justificaciones.
-2. Elegir una hoja detectada. OJO no es una hoja de registros y no se importa.
-   Octubre histórico 2026 descarta todos sus CUD; otras hojas conservan CUD si
-   se marca la opción. La excepción se anuncia antes de confirmar.
-3. En la previsualización, revisar filas, mapeo, incidencias y coincidencias.
-   Resolver homónimos por ID o confirmar una ficha nueva. Los catálogos faltantes
-   requieren alta/revisión por Administrador en Catálogos y luego Revisar decisiones.
-   Se puede omitir cualquier fila. Los posibles duplicados se omiten por defecto;
-   solo se incluyen al elegir expresamente que fueron revisados.
-4. Las fechas/horas inválidas bloquean la fila; corregir el archivo y volver a cargar,
-   o dejarla omitida. Un legado sin fechas o con regla final pendiente requiere
-   marcar Aceptar legados incompletos: conserva nulos y genera incidencias.
-   Un movimiento fuera del corte requiere motivo de excepción por fila.
-5. Pulsar Revisar decisiones, comprobar cantidades y luego Confirmar importación
-   revisada. Si se cambian decisiones al confirmar, primero se muestra la revisión
-   nueva sin insertar; confirmar otra vez solo después de revisarla.
+1. Entrar en Importar Excel, elegir o arrastrar el archivo .xlsx y pulsar Continuar.
+   Si tiene varias hojas con registros, elegir una.
+2. Revisar. Arriba se ve cuántos registros se guardarán, cuántos ya estaban y cuántos
+   faltan decidir. En Por decidir, elegir la persona o completar la fecha que falta.
+3. Pulsar Guardar. Con Guardar solo los listos, lo que falta decidir queda fuera.
 
-La confirmación es transaccional y registra usuario, lote, hoja, fila e ítem. Los
-periodos cerrados/procesados no se reabren. No se inventa recepción ni se marca al
-importado como tardío. Repetir el mismo archivo/hoja/periodo devuelve el lote sin
-reinsertar. Otros archivos con coincidencias requieren revisión; nunca sustituyen
-registros existentes. El archivo original no se conserva; la previa expira a 24 h
-y se purga al confirmar/cancelar. Conservar la fuente por los procedimientos
-institucionales autorizados, fuera del repositorio.
-
-En el resumen se muestran insertadas, omitidas e incidencias. Administrador puede
-anular un lote con motivo solo si sus registros no tuvieron modificaciones
-posteriores; se conserva el historial. Si hubo cambios, revisar/anular cada ficha.
+El periodo se asigna solo según la fecha. Un registro que ya existe no se repite.
+Para corregir un error de carga, un administrador puede usar Deshacer esta subida en
+el resumen, si ningún registro se modificó después.
 
 ## Exportar Excel
 

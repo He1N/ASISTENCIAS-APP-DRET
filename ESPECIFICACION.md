@@ -529,3 +529,22 @@ consumo, en una sola transacción y con auditoría y motivo. Los días se calcul
 por fechas. Desde Estado se anula o se reactiva, con permiso de anular. No se
 borran permanentemente. Si el registro ya no es de vacaciones, se corrige en
 Consultas.
+
+## Importar Excel simplificado (diciembre 2026)
+
+Sustituye en 4.3 y 5.8 la elección de periodo, filas y columnas, y la revisión
+fila por fila. Se mantiene revisar antes de guardar, la auditoría y poder deshacer.
+
+- Solo se pide el archivo. Los títulos se detectan en las primeras filas; las
+  opciones de filas y columnas aparecen únicamente si no se reconocen.
+- El periodo no se pide: cada registro usa el que contiene su fecha, igual que en
+  Nueva justificación. Sin fecha, el del último movimiento del archivo. El corte
+  histórico de octubre de 2026 sigue sin importar CUD.
+- La hoja solo se pregunta si hay varias con registros.
+- Se separan los que se guardarán, los ya registrados y los que hay que decidir.
+  Una persona o un tipo dudoso se decide una vez para todas sus filas.
+- Ya registrado: misma persona, documento, operación, fechas y horas. Dos salidas
+  del mismo día con horas distintas son registros distintos. Si es parecido, se pregunta.
+- Las fechas faltantes o inválidas se completan en pantalla y el dato original
+  queda en las incidencias. Nunca se rellenan solas.
+- Guardar aplica lo visible en pantalla, solo si nada cambió desde que se mostró.

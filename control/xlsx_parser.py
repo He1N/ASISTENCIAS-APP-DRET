@@ -27,8 +27,8 @@ ALIASES = {
     'item': ['items', 'item', 'nro item'], 'trabajador': ['apellidos y nombres', 'apellidos nombres', 'trabajador'],
     'documento': ['tipo documento', 'tipo de documento'], 'operacion': ['tipo operacion', 'tipo de operacion'],
     'movimiento': ['fecha movimiento', 'fecha de movimiento', 'fecha inicial'],
-    'salida_hora': ['salida hora', 'hora salida', 'hora de salida'], 'salida_minuto': ['salida minuto', 'minuto salida'],
-    'retorno_hora': ['retorno hora', 'hora retorno', 'hora de retorno'], 'retorno_minuto': ['retorno minuto', 'minuto retorno'],
+    'salida_hora': ['salida hora', 'salida horas', 'hora salida', 'hora de salida'], 'salida_minuto': ['salida minuto', 'salida minutos', 'minuto salida'],
+    'retorno_hora': ['retorno hora', 'retorno horas', 'hora retorno', 'hora de retorno'], 'retorno_minuto': ['retorno minuto', 'retorno minutos', 'minuto retorno'],
     'observaciones': ['observaciones', 'observacion'], 'final': ['fecha final', 'fecha fin'],
     'cud': ['n° cud', 'nº cud', 'n cud', 'no cud', 'cud', 'numero cud'],
 }
@@ -70,8 +70,9 @@ def normalizar_encabezado(value):
 def mapeo_hoja(ws, fila_encabezado, overrides):
     # Solo se inspeccionan encabezados hasta BL. Datos ajenos al mapa no se leen.
     rows = list(ws.iter_rows(min_row=fila_encabezado, max_row=fila_encabezado + 1, max_col=64))
-    top = [normalizar_encabezado(c.value) for c in rows[0]]
-    bottom = [normalizar_encabezado(c.value) for c in rows[1]]
+    top, bottom = ([normalizar_encabezado(c.value) for c in (rows[n] if len(rows) > n else ())] for n in (0, 1))
+    ancho = max(len(top), len(bottom))
+    top += [''] * (ancho - len(top)); bottom += [''] * (ancho - len(bottom))
     mapping, grupo = {}, ''
     for idx, (a, b) in enumerate(zip(top, bottom), 1):
         if a in ('salida', 'retorno'):
@@ -82,7 +83,7 @@ def mapeo_hoja(ws, fila_encabezado, overrides):
         for campo, aliases in ALIASES.items():
             if overrides.get(campo):
                 continue
-            if label in aliases or (a and b and f'{a} {b}' in aliases):
+            if label in aliases or (b and f'{a} {b}'.strip() in aliases):
                 if campo in mapping:
                     raise ErrorXLSX(f'Encabezado ambiguo para {CAMPOS[campo]}; indique su columna explícita.')
                 mapping[campo] = idx
@@ -97,7 +98,31 @@ def mapeo_hoja(ws, fila_encabezado, overrides):
     return mapping
 
 
-def leer_archivo(archivo, encabezado=2, primera_fila=5, overrides=None):
+def detectar_encabezado(ws):
+    """Busca los títulos en las primeras filas; gana la que reconoce más columnas."""
+    mejor, error = None, None
+    for fila in range(1, 21):
+        try:
+            mapping = mapeo_hoja(ws, fila, {})
+        except ErrorXLSX as exc:
+            if 'ambiguo' in str(exc):
+                error = exc
+            continue
+        # En empate se prefiere la fila de títulos más cercana a los datos.
+        if mejor is None or len(mapping) >= len(mejor[1]):
+            mejor = (fila, mapping)
+    if mejor is None:
+        raise error or ErrorXLSX('No se encontraron los títulos «Apellidos y Nombres», «Tipo Documento» y «Tipo Operación».')
+    return mejor
+
+
+def es_titulo(row, mapping):
+    """Segunda línea de títulos («Documento», «Hora»…) o fila vacía antes de los datos."""
+    valores = [normalizar_encabezado(row[mapping[c] - 1].value) for c in ('trabajador', 'documento', 'operacion')]
+    return not any(valores) or any(v in ('documento', 'operacion', 'apellidos y nombres', 'tipo documento', 'tipo operacion') for v in valores)
+
+
+def leer_archivo(archivo, encabezado=None, primera_fila=None, overrides=None):
     if not archivo.name.lower().endswith('.xlsx'):
         raise ErrorXLSX('Seleccione un archivo .xlsx, sin macros.')
     limite = settings.XLSX_UPLOAD_MAX_BYTES
@@ -121,15 +146,24 @@ def leer_archivo(archivo, encabezado=2, primera_fila=5, overrides=None):
             if len(hojas) >= 12:
                 raise ErrorXLSX('Se admiten como máximo 12 hojas de registros por archivo.')
             try:
-                mapping = mapeo_hoja(ws, encabezado, overrides or {})
+                if encabezado or any((overrides or {}).values()):
+                    titulos = encabezado or 1
+                    mapping = mapeo_hoja(ws, titulos, overrides or {})
+                else:
+                    titulos, mapping = detectar_encabezado(ws)
+                inicio = primera_fila or titulos + 1
             except ErrorXLSX as exc:
                 hojas[ws.title] = {'error': str(exc), 'filas': [], 'mapeo': {}}
                 continue
             filas = []
             # No se confía en dimensiones declaradas de un documento externo.
             ws.reset_dimensions()
-            for number, row in enumerate(ws.iter_rows(min_row=primera_fila, max_col=max(mapping.values())), primera_fila):
-                if number - primera_fila >= 20000:
+            en_titulos = primera_fila is None
+            for number, row in enumerate(ws.iter_rows(min_row=inicio, max_col=max(mapping.values())), inicio):
+                if en_titulos and number <= titulos + 3 and es_titulo(row, mapping):
+                    continue
+                en_titulos = False
+                if number - inicio >= 20000:
                     raise ErrorXLSX('Se exceden 20000 filas inspeccionadas; recorte el área de datos.')
                 values = {campo: texto(row[col - 1]) for campo, col in mapping.items()}
                 if all(v is None or v == '' for v in values.values()):
@@ -154,7 +188,7 @@ def leer_archivo(archivo, encabezado=2, primera_fila=5, overrides=None):
     except (BadZipFile, ValueError, KeyError, OSError, TypeError, IndexError, ParseError, DefusedXmlException, InvalidFileException) as exc:
         raise ErrorXLSX('No se pudo leer el contenido XLSX o su estructura.') from exc
     if not hojas or not any(h['filas'] for h in hojas.values()):
-        raise ErrorXLSX('No hay hojas de registros reconocidas. Revise filas de encabezado, inicio y mapeo.')
+        raise ErrorXLSX('No se encontraron registros en el archivo. Debe tener los títulos «Apellidos y Nombres», «Tipo Documento» y «Tipo Operación», y al menos una fila debajo.')
     return {'checksum': hashlib.sha256(raw).hexdigest(), 'hojas': hojas}
 
 
@@ -177,7 +211,7 @@ def fecha(value):
             return datetime.strptime(str(value).strip(), fmt).date().isoformat()
         except ValueError:
             pass
-    raise ValueError('Fecha inválida. Revise el dato original.')
+    raise ValueError('La fecha no es válida.')
 
 
 def hora(h, m):
@@ -191,7 +225,7 @@ def hora(h, m):
         except ValueError:
             raise ValueError('Hora inválida.')
     if h in (None, '') or m in (None, ''):
-        raise ValueError('Hora/minuto incompletos; no se inventa el componente faltante.')
+        raise ValueError('Falta la hora o el minuto.')
     try:
         if float(h) != int(float(h)) or float(m) != int(float(m)):
             raise ValueError
@@ -218,7 +252,7 @@ def transformar(fila, omitir_cud=False):
     nombre_raw = raw.get('trabajador')
     nombre, dni = separar(nombre_raw)
     if dni and not re.fullmatch(r'[0-9]{8}', dni):
-        incidencia('trabajador', 'Delimitador sin DNI plausible: se conserva el texto completo.', original=nombre_raw)
+        incidencia('trabajador', 'El DNI después de «|» no tiene 8 dígitos; se conserva el texto completo.', original=nombre_raw)
         nombre, dni = str(nombre_raw), ''
     values.update(nombre=nombre, dni=dni or None)
     for campo in ('documento', 'operacion'):
@@ -233,9 +267,9 @@ def transformar(fila, omitir_cud=False):
             values[target] = None
             incidencia(source, str(exc), 'ERROR', raw.get(source))
     if not values['fecha_movimiento']:
-        incidencia('movimiento', 'Movimiento ausente: registro INCOMPLETO_LEGADO.')
+        incidencia('movimiento', 'Falta la fecha de movimiento.')
     if values['fecha_movimiento'] and values['fecha_final'] and values['fecha_final'] < values['fecha_movimiento']:
-        incidencia('final', 'Fecha final anterior al inicio; omita/corrija la fila en el archivo.', 'ERROR', raw.get('final'))
+        incidencia('final', 'La fecha final es anterior al inicio.', 'ERROR', raw.get('final'))
     for tipo in ('salida', 'retorno'):
         try:
             values['hora_' + tipo] = hora(raw.get(tipo + '_hora'), raw.get(tipo + '_minuto'))
@@ -248,7 +282,7 @@ def transformar(fila, omitir_cud=False):
             values[key] = None  # Ni siquiera se interpreta el CUD sospechoso.
         elif isinstance(value, dict):
             values[key] = None
-            incidencia(key, 'Fórmula no admitida. Corrija u omita la fila.', 'ERROR')
+            incidencia(key, 'Fórmula no admitida: escriba el valor en el Excel.', 'ERROR')
         else:
             values[key] = str(value) if value is not None else None
     if isinstance(nombre_raw, dict) or any(isinstance(raw.get(c), dict) for c in ('documento', 'operacion')):

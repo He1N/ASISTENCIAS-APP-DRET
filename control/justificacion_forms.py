@@ -6,12 +6,13 @@ from .models import Justificacion, Trabajador, PeriodoAsistencia, TipoDocumento,
 from .webforms import VersionFormulario
 
 
-def periodo_para(fecha):
+def periodo_para(fecha, periodos=None):
     """Periodo que contiene la fecha; si cae en un hueco, el último iniciado antes."""
-    periodos = PeriodoAsistencia.objects.order_by('-fecha_inicio', '-pk')
-    iniciados = periodos.filter(fecha_inicio__lte=fecha)
-    return (iniciados.filter(Q(fecha_fin__isnull=True) | Q(fecha_fin__gte=fecha)).first()
-            or iniciados.first() or periodos.last())
+    if periodos is None:
+        periodos = list(PeriodoAsistencia.objects.order_by('-fecha_inicio', '-pk'))
+    iniciados = [p for p in periodos if p.fecha_inicio <= fecha]
+    return next((p for p in iniciados if contiene(p, fecha)),
+                iniciados[0] if iniciados else periodos[-1] if periodos else None)
 
 
 def contiene(periodo, fecha):

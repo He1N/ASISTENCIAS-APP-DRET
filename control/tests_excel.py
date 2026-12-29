@@ -172,14 +172,15 @@ class ExcelTests(TestCase):
         with self.assertRaises(ErrorImportacion): self.confirmar(lote,permitir=True)
         self.assertFalse(Justificacion.objects.exists())
 
-    def test_periodo_cerrado_y_movimiento_fuera_rango(self):
+    def test_periodo_por_fecha_de_cada_fila_sin_pedir_motivo(self):
         self.oct.estado='PROCESADO';self.oct.fecha_cierre=timezone.now();self.oct.save()
-        lote=self.borrador([fila(fecha=date(2026,10,15),final=date(2026,10,15))])
-        self.assertEqual(preparar_plan(lote)['totales']['listas'],0)
-        self.confirmar(lote,{'5':{'motivo':'Corte administrativo ficticio autorizado'}})
-        self.oct.refresh_from_db();self.assertEqual(self.oct.estado,'PROCESADO')
-        obj=Justificacion.objects.get();self.assertEqual(obj.fecha_movimiento,date(2026,10,15))
-        self.assertIsNone(obj.es_registro_tardio)
+        rows=[fila(fecha=date(2026,10,1),final=date(2026,10,1)),fila(fecha=date(2026,10,15),final=date(2026,10,15),item=2)]
+        parsed=leer_archivo(archivo(rows))
+        lote=crear_borrador(parsed,'prueba.xlsx',None,self.users['Operador'])
+        lote=seleccionar_hoja(lote.pk,'REGISTROS');self.assertEqual(lote.periodo,self.nov)
+        self.confirmar(lote);self.oct.refresh_from_db();self.assertEqual(self.oct.estado,'PROCESADO')
+        self.assertEqual([j.periodo for j in Justificacion.objects.order_by('fila_origen')],[self.oct,self.nov])
+        self.assertIsNone(Justificacion.objects.first().es_registro_tardio)
 
     def test_error_transaccional_no_deja_datos_parciales(self):
         lote=self.borrador([fila(item=1),fila(nombre='OTRA PERSONA FICTICIA',item=2)])
@@ -277,30 +278,111 @@ class ExcelTests(TestCase):
         c=Client(enforce_csrf_checks=True);c.force_login(self.users['Operador'])
         self.assertEqual(c.post(reverse('importar_excel'),{}).status_code,403)
 
-    def test_flujo_web_completo_y_purga_al_confirmar(self):
-        self.login()
-        response=self.client.post(reverse('importar_excel'),{'archivo':archivo(),'periodo':self.oct.pk,'encabezado':2,'primera_fila':5})
-        self.assertEqual(response.status_code,302);lote=LoteImportacion.objects.get(estado='SELECCION')
-        url=reverse('importacion_revisar',args=[lote.pk])
-        self.assertContains(self.client.get(url),'Seleccionar hoja')
-        self.client.post(url,{'hoja':'REGISTROS','conservar_cud':'on'})
-        response=self.client.get(url);self.assertContains(response,'Previsualización de importación')
-        plan=response.context['plan'];row=plan['filas'][0]
-        post={f'{key}_5':row['elegidos'].get(key,'') for key in ('trabajador','documento','operacion')}
-        post.update(accion_5='importar',motivo_5='',accion='revisar')
-        response=self.client.post(url,post);self.assertContains(response,'Confirmar importación revisada')
-        post.update(accion='confirmar',revision=response.context['revision'])
-        self.assertEqual(self.client.post(url,post).status_code,302)
-        lote.refresh_from_db();self.assertEqual(lote.estado,'CONFIRMADO');self.assertEqual(lote.datos_temporales,{})
-        self.assertContains(self.client.get(reverse('importacion_resumen',args=[lote.pk])),'Insertadas: 1')
+    def subir(self,file): return self.client.post(reverse('importar_excel'),{'archivo':file},follow=True)
 
-    def test_cambiar_decision_al_confirmar_solo_revisa(self):
-        self.login();lote,plan=self.revision(self.borrador())
-        post={f'{key}_5':plan['filas'][0]['elegidos'].get(key,'') for key in ('trabajador','documento','operacion')}
-        post.update(accion_5='importar',motivo_5='',accion='confirmar',revision=lote.datos_temporales['revision'])
-        response=self.client.post(reverse('importacion_revisar',args=[lote.pk]),post)
-        self.assertContains(response,'Las decisiones cambiaron')
+    def test_flujo_web_solo_pide_archivo_y_un_clic_para_guardar(self):
+        self.login()
+        self.assertNotIn('periodo',self.client.get(reverse('importar_excel')).context['form'].fields)
+        response=self.subir(archivo());lote=LoteImportacion.objects.get()
+        url=reverse('importacion_revisar',args=[lote.pk])
+        self.assertRedirects(response,url);self.assertContains(response,'Guardar 1 registro')
         self.assertEqual(Justificacion.objects.count(),0)
+        post={'visible_5':'1','incluir_5':'on','accion':'guardar','revision':response.context['revision']}
+        response=self.client.post(url,post,follow=True)
+        self.assertContains(response,'Se guardó 1 registro')
+        lote.refresh_from_db();self.assertEqual(lote.estado,'CONFIRMADO');self.assertEqual(lote.datos_temporales,{})
+        # Subir el mismo archivo otra vez no repite nada.
+        self.client.post(url,post);self.assertEqual(Justificacion.objects.count(),1)
+
+    def test_mismo_archivo_ya_subido_lo_informa(self):
+        self.login();file=archivo();data=file.read()
+        lote=crear_borrador(leer_archivo(SimpleUploadedFile('a.xlsx',data)),'a.xlsx',None,self.users['Operador'])
+        self.confirmar(seleccionar_hoja(lote.pk,'REGISTROS'))
+        self.assertContains(self.subir(SimpleUploadedFile('a.xlsx',data)),'Este archivo ya se subió')
+        # Otro archivo con los mismos datos: se reconoce registro por registro.
+        response=self.subir(archivo([fila(),fila(fecha=date(2026,10,2),final=date(2026,10,2),item=2)]))
+        self.assertEqual((response.context['plan']['totales']['listas'],len(response.context['registradas'])),(1,1))
+
+    def test_varias_hojas_pide_elegir(self):
+        self.login();wb=load_workbook(archivo());copia=wb.copy_worksheet(wb['REGISTROS']);copia.title='SEGUNDA'
+        stream=BytesIO();wb.save(stream)
+        response=self.subir(SimpleUploadedFile('dos.xlsx',stream.getvalue()))
+        self.assertContains(response,'¿Qué hoja quiere subir?')
+        response=self.client.post(response.request['PATH_INFO'],{'hoja':'SEGUNDA'},follow=True)
+        self.assertContains(response,'Revisar antes de guardar')
+
+    def test_formato_de_usuario_encabezado_en_dos_filas_desde_la_primera(self):
+        wb=Workbook();ws=wb.active
+        ws.append([None,'Tipo','Tipo','Fecha','Salida',None,'Retorno',None,'Observaciones','Fecha','N°'])
+        ws.append(['Apellidos y Nombres','Documento','Operación','Movimiento','Hora','Minuto','Horas','Minuto',None,'Final','CUD'])
+        ws.append(['PERSONA FICTICIA | 00123456','Papeleta de Permiso | 01','Operación ficticia | 001',datetime(2026,10,15),13,30,16,45,'NOTA',datetime(2026,10,16),5311])
+        ws.append(['PERSONA FICTICIA | 00123456','Papeleta de Permiso | 01','Operación ficticia | 001','18/10/20226',None,None,None,None,'MAL',None,None])
+        stream=BytesIO();wb.save(stream);self.login()
+        response=self.subir(SimpleUploadedFile('usuario.xlsx',stream.getvalue()))
+        plan=response.context['plan'];self.assertEqual([f['fila'] for f in plan['filas']],[3,4])
+        v=plan['filas'][0]['valores']
+        self.assertEqual((v['fecha_movimiento'],v['fecha_final'],v['hora_salida'],v['hora_retorno'],v['cud'],v['observaciones']),
+            ('2026-10-15','2026-10-16','13:30:00','16:45:00','5311','NOTA'))
+        self.assertContains(response,'18/10/20226')
+        # Las fechas dudosas se completan en pantalla; guardar sin decidir no guarda nada.
+        url=response.request['PATH_INFO'];base={'visible_3':'1','incluir_3':'on','accion':'guardar'}
+        response=self.client.post(url,base|{'revision':response.context['revision']})
+        self.assertContains(response,'Falta decidir 1');self.assertEqual(Justificacion.objects.count(),0)
+        response=self.client.post(url,base|{'revision':response.context['revision'],'inicio_4':'2026-10-18'})
+        self.assertContains(response,'necesita fecha final')
+        response=self.client.post(url,base|{'revision':response.context['revision'],'inicio_4':'2026-10-18','final_4':'2026-10-18'},follow=True)
+        self.assertContains(response,'Se guardaron 2 registros')
+        self.assertEqual(Justificacion.objects.get(fila_origen=4).fecha_movimiento,date(2026,10,18))
+        self.assertTrue(IncidenciaImportacion.objects.filter(fila=4,valor_original='18/10/20226').exists())
+
+    def test_fecha_intermedia_no_se_pierde_al_volver_a_mostrar(self):
+        self.login();response=self.subir(archivo([fila(fecha='mala',final=None)]));url=response.request['PATH_INFO']
+        response=self.client.post(url,{'accion':'actualizar','inicio_5':'2026-10-18','revision':response.context['revision']})
+        self.assertContains(response,'name="inicio_5" value="2026-10-18"')
+
+    def test_persona_dudosa_se_decide_una_vez_para_todas_sus_filas(self):
+        t=Trabajador.objects.create(apellidos_nombres='PERSONA FICTICIA DE PRUEBA',dni='00123456');self.login()
+        response=self.subir(archivo([fila(),fila(fecha=date(2026,10,2),final=date(2026,10,2),item=2)]))
+        plan=response.context['plan'];self.assertEqual(len(plan['grupos']),1);self.assertEqual(plan['grupos'][0]['filas'],[5,6])
+        response=self.client.post(response.request['PATH_INFO'],{'accion':'guardar','revision':response.context['revision'],
+            plan['grupos'][0]['clave']:str(t.pk)},follow=True)
+        self.assertContains(response,'Se guardaron 2 registros')
+        self.assertEqual(set(Justificacion.objects.values_list('trabajador_id',flat=True)),{t.pk})
+
+    def test_letra_danada_con_mismo_dni_es_la_misma_persona(self):
+        t=Trabajador.objects.create(apellidos_nombres='NU¥EZ FICTICIA',dni='00123456')
+        for nombre in ('NU?EZ FICTICIA','NUÑEZ FICTICIA'):
+            plan=preparar_plan(self.borrador([fila(nombre=nombre+' | 00123456')]))
+            self.assertEqual(plan['filas'][0]['elegidos']['trabajador'],str(t.pk))
+        # Sin DNI, o con otro nombre, se pregunta o se trata como otra persona.
+        self.assertEqual(preparar_plan(self.borrador([fila(nombre='NU?EZ FICTICIA')]))['filas'][0]['elegidos']['trabajador'],'nuevo')
+        self.assertEqual(preparar_plan(self.borrador([fila(nombre='NUBEZ OTROFICTO | 00123456')]))['totales']['revisar'],1)
+
+    def test_dos_salidas_el_mismo_dia_no_son_duplicado(self):
+        otra=fila(item=2);otra[5:9]=[14,0,15,0]
+        self.confirmar(self.borrador([fila()]))
+        lote=self.borrador([otra]);self.assertEqual(preparar_plan(lote)['totales']['listas'],1)
+        self.confirmar(lote);self.assertEqual(Justificacion.objects.count(),2)
+
+    def test_desmarcar_fila_y_guardar_solo_los_listos(self):
+        self.login();rows=[fila(),fila(nombre='OTRA FICTICIA',item=2),fila(nombre='TERCERA FICTICIA',fecha='mala',item=3)]
+        response=self.subir(archivo(rows));url=response.request['PATH_INFO']
+        response=self.client.post(url,{'visible_5':'1','visible_6':'1','incluir_6':'on','accion':'guardar_listos','revision':response.context['revision']},follow=True)
+        self.assertContains(response,'Se guardó 1 registro');self.assertContains(response,'Fila 7: La fecha no es válida')
+        self.assertEqual(Justificacion.objects.get().trabajador.apellidos_nombres,'OTRA FICTICIA')
+        self.assertFalse(Trabajador.objects.filter(apellidos_nombres='PERSONA FICTICIA').exists())
+
+    def test_cambio_externo_o_revision_vieja_no_guarda(self):
+        self.login();response=self.subir(archivo());url=response.request['PATH_INFO'];rev=response.context['revision']
+        self.assertContains(self.client.post(url,{'accion':'guardar','revision':'otra'}),'cambió en otra ventana')
+        self.op.nombre='Nombre corregido';self.op.save()
+        self.assertContains(self.client.post(url,{'accion':'guardar','revision':rev,'visible_5':'1','incluir_5':'on'}),'cambiaron mientras revisaba')
+        self.assertFalse(Justificacion.objects.exists())
+
+    def test_archivo_sin_titulos_ofrece_indicar_columnas(self):
+        self.login();wb=Workbook();wb.active.append(['a','b','c']);stream=BytesIO();wb.save(stream)
+        response=self.subir(SimpleUploadedFile('raro.xlsx',stream.getvalue()))
+        self.assertContains(response,'Indicar dónde están los datos');self.assertFalse(LoteImportacion.objects.exists())
 
     def test_511_filas_sinteticas_migradas_sin_pii_real(self):
         rows=[fila(nombre=f'PERSONA FICTICIA {n:04}',item=n) for n in range(511)]

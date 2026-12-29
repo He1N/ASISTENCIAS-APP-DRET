@@ -2,6 +2,7 @@
 import hashlib
 import json
 import uuid
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -10,7 +11,8 @@ from django.utils import timezone
 from .audit import registrar
 from .models import (Trabajador, TipoDocumento, TipoOperacion, Justificacion,
                      LoteImportacion, IncidenciaImportacion, HistorialCambio, PeriodoAsistencia, normalizar)
-from .xlsx_parser import transformar
+from .justificacion_forms import periodo_para
+from .xlsx_parser import fecha as leer_fecha, transformar
 
 ESTADOS_FINALES = ('CONFIRMADO', 'ANULADO')
 
@@ -32,10 +34,27 @@ def vigente(lote):
 
 
 def crear_borrador(parsed, nombre, periodo, user):
+    """Sin periodo explícito se usa el que corresponde a las fechas del archivo."""
+    automatico = periodo is None
+    periodo = periodo or periodo_para(timezone.localdate())
+    if periodo is None:
+        raise ErrorImportacion('No hay periodos registrados. Cree uno en Gestión > Periodos.')
     return LoteImportacion.objects.create(archivo_nombre=nombre[:255], checksum=parsed['checksum'],
         periodo=periodo, usuario=user, hoja='PENDIENTE-' + uuid.uuid4().hex,
-        estado='SELECCION', datos_temporales={'hojas': parsed['hojas'],
+        estado='SELECCION', datos_temporales={'hojas': parsed['hojas'], 'periodo_automatico': automatico,
             'expira': (timezone.now() + timedelta(hours=24)).isoformat()})
+
+
+def periodo_de_filas(filas):
+    fechas = []
+    for fila in filas:
+        try:
+            valor = leer_fecha(fila['raw'].get('movimiento'))
+        except (ValueError, OverflowError):
+            continue
+        if valor:
+            fechas.append(date.fromisoformat(valor))
+    return periodo_para(max(fechas)) if fechas else None
 
 
 @transaction.atomic
@@ -43,10 +62,12 @@ def seleccionar_hoja(lote_id, hoja, conservar_cud=True):
     lote = LoteImportacion.objects.select_for_update().get(pk=lote_id)
     if lote.estado != 'SELECCION' or not vigente(lote):
         raise ErrorImportacion('La selección ya no está disponible. Vuelva a cargar el archivo.')
-    lote.periodo = PeriodoAsistencia.objects.select_for_update().get(pk=lote.periodo_id)
     source = lote.datos_temporales.get('hojas', {}).get(hoja)
     if not source or not source.get('filas'):
         raise ErrorImportacion('Seleccione una hoja de registros válida.')
+    if lote.datos_temporales.get('periodo_automatico'):
+        lote.periodo = periodo_de_filas(source['filas']) or lote.periodo
+    lote.periodo = PeriodoAsistencia.objects.select_for_update().get(pk=lote.periodo_id)
     anterior = LoteImportacion.objects.filter(checksum=lote.checksum, hoja=hoja, periodo=lote.periodo).exclude(pk=lote.pk).first()
     if anterior:
         expira = lote.datos_temporales['expira']
@@ -73,112 +94,193 @@ def seleccionar_hoja(lote_id, hoja, conservar_cud=True):
     return lote
 
 
-def candidatos_trabajador(nombre, dni):
-    q = Q(nombre_busqueda=normalizar(nombre))
-    if dni:
-        q |= Q(dni=dni)
-    return list(Trabajador.objects.filter(q).order_by('-activo', 'pk')[:50])
-
-
-def candidatos_catalogo(model, data):
-    q = Q(nombre_busqueda=normalizar(data['nombre']))
-    if data['codigo']:
-        q |= Q(codigo_externo=data['codigo'])
-    return list(model.objects.filter(q).order_by('-activo', 'pk')[:50])
-
-
 def representar(obj):
     if isinstance(obj, Trabajador):
-        label = f'#{obj.pk} {obj.apellidos_nombres} · DNI {obj.dni or "sin registrar"}'
+        label = f'{obj.apellidos_nombres} · {"DNI " + obj.dni if obj.dni else "sin DNI, ficha " + str(obj.pk)}'
     else:
-        label = f'#{obj.pk} {obj}'
+        label = obj.nombre + (f' · código {obj.codigo_externo}' if obj.codigo_externo else '')
     return {'id': str(obj.pk), 'label': label + (' · Inactivo' if not obj.activo else ''),
             'version': obj.updated_at.isoformat()}
+
+
+def clave_origen(fila, campo):
+    """Identifica el mismo texto del Excel para decidir una vez y no fila por fila."""
+    return hashlib.sha256(normalizar(str(fila['raw'].get(campo))).encode()).hexdigest()[:12]
 
 
 def firma(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def datos_registro(obj):
-    return {k: str(getattr(obj, k)) if getattr(obj, k) is not None else None for k in
-        ('periodo_id', 'trabajador_id', 'tipo_documento_id', 'tipo_operacion_id', 'fecha_movimiento',
-         'fecha_final', 'hora_salida', 'hora_retorno', 'cud', 'observaciones')}
+CAMPOS_FICHA = (('trabajador', Trabajador), ('documento', TipoDocumento), ('operacion', TipoOperacion))
+PREGUNTAS = {'trabajador': 'No coincide exactamente con una sola persona registrada.',
+             'documento': 'Este tipo de documento no está en el catálogo.',
+             'operacion': 'Este tipo de operación no está en el catálogo.'}
+
+
+class Referencias:
+    """Consulta una sola vez lo que se compara con todas las filas del archivo."""
+    def __init__(self, valores, resoluciones):
+        self.fichas = {model: {} for _, model in CAMPOS_FICHA}
+        elegidos = {c['trabajador'] for c in resoluciones.values() if str(c.get('trabajador', '')).isdigit()}
+        trabajadores = Trabajador.objects.filter(Q(nombre_busqueda__in={normalizar(v['nombre']) for v in valores})
+            | Q(dni__in={v['dni'] for v in valores if v['dni']}) | Q(pk__in=elegidos)).order_by('-activo', 'pk')
+        for model, objetos in ((Trabajador, trabajadores), (TipoDocumento, TipoDocumento.objects.order_by('-activo', 'pk')),
+                               (TipoOperacion, TipoOperacion.objects.order_by('-activo', 'pk'))):
+            self.fichas[model] = {str(o.pk): o for o in objetos}
+        self.periodos = list(PeriodoAsistencia.objects.order_by('-fecha_inicio', '-pk'))
+        self.registros = defaultdict(list)
+        for j in Justificacion.objects.filter(trabajador_id__in=list(self.fichas[Trabajador])).order_by('pk').values(
+                'pk', 'trabajador_id', 'tipo_documento_id', 'tipo_operacion_id', 'fecha_movimiento',
+                'fecha_final', 'hora_salida', 'hora_retorno'):
+            self.registros[(j['trabajador_id'], j['fecha_movimiento'])].append(j)
+
+    def candidatos(self, model, nombre, codigo):
+        campo = 'dni' if model is Trabajador else 'codigo_externo'
+        buscado = normalizar(nombre)
+        return [o for o in self.fichas[model].values()
+                if o.nombre_busqueda == buscado or (codigo and getattr(o, campo) == codigo)][:50]
+
+
+def mismo_nombre_danado(a, b):
+    """Mismo nombre salvo letras que algún sistema dañó al exportar (Ñ como «?» o «¥»)."""
+    a, b = normalizar(a), normalizar(b)
+    return len(a) == len(b) and all(x == y or not ('a' <= x <= 'z' or x == ' ') or not ('a' <= y <= 'z' or y == ' ')
+                                    for x, y in zip(a, b))
+
+
+def comparar_existentes(refs, trabajador, documento, operacion, v):
+    """Devuelve (idénticos, parecidos) ya registrados para esa persona y fecha.
+
+    Dos salidas del mismo día con horas distintas son registros legítimos.
+    """
+    fecha = date.fromisoformat(v['fecha_movimiento']) if v['fecha_movimiento'] else None
+    final = date.fromisoformat(v['fecha_final']) if v['fecha_final'] else None
+    horas = tuple(time.fromisoformat(v[k]) if v[k] else None for k in ('hora_salida', 'hora_retorno'))
+    iguales, parecidos = [], []
+    for j in refs.registros.get((trabajador.pk, fecha), []):
+        if j['tipo_operacion_id'] != operacion.pk:
+            continue
+        otras = (j['hora_salida'], j['hora_retorno'])
+        if j['tipo_documento_id'] == documento.pk and otras == horas and j['fecha_final'] == final:
+            iguales.append(j['pk'])
+        elif otras == horas or not any(otras) or not any(horas):
+            parecidos.append(j['pk'])
+    return iguales, parecidos
+
+
+def aplicar_fechas(v, choices):
+    """Fechas que la persona completó en la revisión; el dato original queda en la incidencia."""
+    cambio = False
+    for clave, destino, campo in (('inicio', 'fecha_movimiento', 'movimiento'), ('final', 'fecha_final', 'final')):
+        if not choices.get(clave):
+            continue
+        try:
+            nueva = date.fromisoformat(choices[clave]).isoformat()
+        except ValueError:
+            continue
+        original = next((i['original'] for i in v['issues'] if i['campo'] == campo and i['original']), v[destino] or 'vacío')
+        v['issues'] = [i for i in v['issues'] if i['campo'] != campo]
+        v['issues'].append({'campo': campo, 'mensaje': 'Fecha indicada en la revisión.', 'severidad': 'ALERTA', 'original': original})
+        v[destino] = nueva
+        cambio = True
+    if cambio and v['fecha_movimiento'] and v['fecha_final']:
+        v['issues'] = [i for i in v['issues'] if 'anterior al inicio' not in i['mensaje']]
+        if v['fecha_final'] < v['fecha_movimiento']:
+            v['issues'].append({'campo': 'final', 'mensaje': 'La fecha final es anterior al inicio.', 'severidad': 'ERROR', 'original': v['fecha_final']})
 
 
 def preparar_plan(lote, resoluciones=None, permitir_incompletos=False):
     if lote.estado != 'PREVIA' or not vigente(lote):
-        raise ErrorImportacion('La previsualización caducó o ya fue confirmada. Vuelva a cargar el archivo.')
+        raise ErrorImportacion('La revisión caducó o ya fue guardada. Vuelva a subir el archivo.')
     resoluciones = resoluciones if resoluciones is not None else lote.datos_temporales.get('resoluciones', {})
-    filas, fingerprints, total = [], set(), {'listas': 0, 'omitidas': 0, 'duplicadas': 0, 'errores': 0, 'incompletas': 0}
-    for row in lote.datos_temporales['filas']:
-        v = transformar(row, lote.datos_temporales['omitir_cud'])
-        issues = v['issues']
+    origen = lote.datos_temporales['filas']
+    valores = [transformar(row, lote.datos_temporales['omitir_cud']) for row in origen]
+    refs = Referencias(valores, resoluciones)
+    hoy = timezone.localdate()
+    filas, fingerprints, grupos = [], set(), {}
+    total = {'listas': 0, 'omitidas': 0, 'duplicadas': 0, 'errores': 0, 'incompletas': 0, 'registradas': 0, 'revisar': 0}
+    for row, v in zip(origen, valores):
         rownum = row['fila']; choices = resoluciones.get(str(rownum), {})
-        selected = {}; listas = {}
-        candidates = candidatos_trabajador(v['nombre'], v['dni'])
-        for key, model, options in [('trabajador', Trabajador, candidates),
-                ('documento', TipoDocumento, candidatos_catalogo(TipoDocumento, v['documento'])),
-                ('operacion', TipoOperacion, candidatos_catalogo(TipoOperacion, v['operacion']))]:
-            lists = [representar(o) for o in options]
+        aplicar_fechas(v, choices)
+        issues = v['issues']
+        problemas = [{'tipo': 'archivo', 'texto': i['mensaje'], 'original': i['original']} for i in issues
+                     if i['severidad'] == 'ERROR' and i['campo'] not in ('movimiento', 'final')]
+        selected = {}
+        for key, model in CAMPOS_FICHA:
+            data = {'nombre': v['nombre'], 'codigo': v['dni']} if key == 'trabajador' else v[key]
+            campo_codigo = 'dni' if key == 'trabajador' else 'codigo_externo'
+            def exacto(obj):
+                if key == 'trabajador' and data['codigo'] and obj.dni == data['codigo'] and mismo_nombre_danado(obj.nombre_busqueda, data['nombre']):
+                    return True  # Con el mismo DNI, una Ñ dañada no hace a otra persona.
+                return obj.nombre_busqueda == normalizar(data['nombre']) and (not data['codigo'] or getattr(obj, campo_codigo) == data['codigo'])
+            options = refs.candidatos(model, data['nombre'], data['codigo'])
             elegido = choices.get(key)
             if elegido == 'nuevo' and key == 'trabajador':
                 # La elección explícita autoriza otro homónimo, nunca fusiona fichas.
                 selected[key] = 'nuevo'
             elif elegido and str(elegido).isdigit():
-                obj = model.objects.filter(pk=elegido).first()
+                obj = refs.fichas[model].get(str(elegido))
                 if obj:
                     selected[key] = obj
-                    distinto = (obj.nombre_busqueda != normalizar(v['nombre']) or (v['dni'] and obj.dni != v['dni'])) if key == 'trabajador' else (obj.nombre_busqueda != normalizar(v[key]['nombre']) or (v[key]['codigo'] and obj.codigo_externo != v[key]['codigo']))
-                    if distinto:
+                    if not exacto(obj):
                         original = {'nombre': v['nombre'], 'dni': v['dni']} if key == 'trabajador' else v[key]
-                        issues.append({'campo': key, 'mensaje': 'Asignación manual distinta del origen; se conserva la discrepancia como incidencia.', 'severidad': 'ALERTA', 'original': json.dumps(original, ensure_ascii=False)[:250]})
-                    if str(obj.pk) not in [x['id'] for x in lists]:
-                        lists.insert(0, representar(obj))
+                        issues.append({'campo': key, 'mensaje': 'Se asignó una ficha distinta del texto del Excel.', 'severidad': 'ALERTA', 'original': json.dumps(original, ensure_ascii=False)[:250]})
             elif not elegido:
-                exactos = []
-                for obj in options:
-                    if key == 'trabajador':
-                        exacto = obj.nombre_busqueda == normalizar(v['nombre']) and (not v['dni'] or obj.dni == v['dni'])
-                    else:
-                        data = v[key]
-                        exacto = obj.nombre_busqueda == normalizar(data['nombre']) and (not data['codigo'] or obj.codigo_externo == data['codigo'])
-                    if exacto: exactos.append(obj)
+                exactos = [o for o in options if exacto(o)]
                 if len(options) == 1 and len(exactos) == 1:
                     selected[key] = exactos[0]
-                elif key == 'trabajador' and not options:
+                elif key == 'trabajador' and not options and v['nombre'].strip():
                     selected[key] = 'nuevo'
-            if key == 'trabajador':
-                lists.append({'id': 'nuevo', 'label': 'Crear ficha nueva con el nombre de origen', 'version': ''})
-            listas[key] = lists
             if key not in selected:
-                issues.append({'campo': key, 'mensaje': 'Coincidencia pendiente: elija una ficha existente o cree/revise el catálogo y vuelva a revisar.', 'severidad': 'ERROR', 'original': ''})
+                issues.append({'campo': key, 'mensaje': PREGUNTAS[key], 'severidad': 'ERROR', 'original': ''})
+            if (key not in selected or elegido) and data['nombre'].strip():
+                clave = f'{key}_{clave_origen(row, key)}'
+                if clave not in grupos:
+                    lista = options if options else ([] if key == 'trabajador' else [o for o in refs.fichas[model].values() if o.activo])
+                    grupos[clave] = {'clave': clave, 'campo': key, 'nombre': data['nombre'].strip(), 'codigo': data['codigo'] or '',
+                        'texto': PREGUNTAS[key], 'opciones': [representar(o) for o in lista], 'filas': [],
+                        'elegido': '' if key not in selected else 'nuevo' if selected[key] == 'nuevo' else str(selected[key].pk)}
+                grupos[clave]['filas'].append(rownum)
+            elif key not in selected and not data['nombre'].strip() and key != 'trabajador':
+                problemas.append({'tipo': 'archivo', 'texto': f'Falta el tipo de {"documento" if key == "documento" else "operación"}.', 'original': ''})
         trabajador = selected.get('trabajador')
         if trabajador == 'nuevo':
             try:
                 Trabajador(apellidos_nombres=v['nombre'], dni=v['dni']).full_clean()
             except ValidationError:
-                issues.append({'campo': 'trabajador', 'mensaje': 'El nombre o DNI supera los límites del modelo.', 'severidad': 'ERROR', 'original': ''})
+                mensaje = 'El nombre o DNI es demasiado largo o no es válido.'
+                issues.append({'campo': 'trabajador', 'mensaje': mensaje, 'severidad': 'ERROR', 'original': ''})
+                problemas.append({'tipo': 'archivo', 'texto': mensaje, 'original': ''})
         op = selected.get('operacion')
-        incompleto = not v['fecha_movimiento']
+        fecha = date.fromisoformat(v['fecha_movimiento']) if v['fecha_movimiento'] else None
+        if fecha and not choices.get('inicio') and not hoy - timedelta(days=5 * 366) <= fecha <= hoy + timedelta(days=400):
+            issues.append({'campo': 'movimiento', 'mensaje': 'La fecha parece equivocada; confírmela.', 'severidad': 'ERROR', 'original': v['fecha_movimiento']})
+        falta_fecha = not fecha
+        for campo, tipo in (('movimiento', 'inicio'), ('final', 'final')):
+            for i in issues:
+                if i['campo'] == campo and (i['severidad'] == 'ERROR' or (campo == 'movimiento' and not fecha)):
+                    problemas.append({'tipo': tipo, 'texto': i['mensaje'], 'original': i['original']})
+                    break
+        sin_regla = False
         if op:
             if op.requiere_fecha_final is None:
-                incompleto = True
-                issues.append({'campo': 'operacion', 'mensaje': 'Regla de fecha final pendiente; no se interpreta como No.', 'severidad': 'ALERTA', 'original': ''})
-            elif op.requiere_fecha_final and not v['fecha_final']:
-                incompleto = True
-                issues.append({'campo': 'final', 'mensaje': 'Falta fecha final requerida: legado incompleto.', 'severidad': 'ALERTA', 'original': ''})
-        fecha = date.fromisoformat(v['fecha_movimiento']) if v['fecha_movimiento'] else None
-        if fecha and (fecha < lote.periodo.fecha_inicio or (lote.periodo.fecha_fin and fecha > lote.periodo.fecha_fin)):
-            issues.append({'campo': 'periodo', 'mensaje': 'Movimiento fuera del rango: confirme la excepción con motivo.', 'severidad': 'ALERTA', 'original': ''})
-            if not choices.get('motivo'):
-                issues.append({'campo': 'periodo', 'mensaje': 'Falta motivo de excepción de rango.', 'severidad': 'ERROR', 'original': ''})
+                sin_regla = True
+                issues.append({'campo': 'operacion', 'mensaje': 'La operación no tiene definido si lleva fecha final.', 'severidad': 'ALERTA', 'original': ''})
+            elif op.requiere_fecha_final and not v['fecha_final'] and not any(p['tipo'] == 'final' for p in problemas):
+                falta_fecha = True
+                mensaje = f'{op.nombre} necesita fecha final.'
+                issues.append({'campo': 'final', 'mensaje': mensaje, 'severidad': 'ALERTA', 'original': ''})
+                problemas.append({'tipo': 'final', 'texto': mensaje, 'original': ''})
+        incompleto = falta_fecha or sin_regla
+        periodo = periodo_para(fecha, refs.periodos) if fecha else lote.periodo
         if v.get('item') and len(v['item']) > 40:
-            issues.append({'campo': 'item', 'mensaje': 'El ítem supera 40 caracteres; corrija el archivo.', 'severidad': 'ERROR', 'original': v['item'][:100]})
-        duplicados = []
-        if trabajador and trabajador != 'nuevo':
-            duplicados = list(Justificacion.objects.filter(periodo=lote.periodo, trabajador=trabajador,
-                fecha_movimiento=fecha).order_by('pk').values_list('pk', flat=True)[:20])
+            mensaje = 'El ítem supera 40 caracteres.'
+            issues.append({'campo': 'item', 'mensaje': mensaje, 'severidad': 'ERROR', 'original': v['item'][:100]})
+            problemas.append({'tipo': 'archivo', 'texto': mensaje, 'original': v['item'][:100]})
+        iguales, parecidos = [], []
+        if trabajador and trabajador != 'nuevo' and op and 'documento' in selected:
+            iguales, parecidos = comparar_existentes(refs, trabajador, selected['documento'], op, v)
         identidad = {k: v[k] for k in v if k not in ('issues', 'item')}
         identidad['nombre'] = normalizar(v['nombre'])
         for key in ('documento', 'operacion'):
@@ -187,28 +289,43 @@ def preparar_plan(lote, resoluciones=None, permitir_incompletos=False):
         huella = firma(identidad)
         repetida = huella in fingerprints
         fingerprints.add(huella)
-        posible = bool(duplicados or repetida)
+        posible = bool(iguales or parecidos or repetida)
         if posible:
             total['duplicadas'] += 1
-            issues.append({'campo': 'duplicado', 'mensaje': 'Posible duplicado: revise y confirme expresamente o deje la fila omitida.', 'severidad': 'ALERTA', 'original': ''})
-        accion = choices.get('accion', 'omitir' if posible else 'importar')
+            mensaje = ('Ya estaba registrada.' if iguales else 'Está repetida en el mismo archivo.' if repetida
+                       else 'Ya hay un registro parecido de esta persona en esa fecha.')
+            issues.append({'campo': 'duplicado', 'mensaje': mensaje, 'severidad': 'ALERTA', 'original': ''})
+            if not iguales and not repetida:
+                problemas.append({'tipo': 'parecido', 'texto': mensaje, 'original': ''})
+        accion = choices.get('accion') or ('omitir' if posible else 'importar')
         error = any(i['severidad'] == 'ERROR' for i in issues)
-        importar = accion in ('importar', 'confirmar_duplicado') and not error and (not incompleto or permitir_incompletos)
+        importar = accion != 'omitir' and not error and (not falta_fecha or permitir_incompletos)
         if posible and accion != 'confirmar_duplicado': importar = False
-        if not importar and accion == 'omitir':
-            issues.append({'campo': 'decision', 'mensaje': 'Fila omitida por decisión de revisión.', 'severidad': 'ALERTA', 'original': ''})
+        if importar:
+            estado = 'lista'
+        elif choices.get('accion') == 'omitir':
+            estado = 'omitida'
+            issues.append({'campo': 'decision', 'mensaje': 'No se guardó por decisión de quien revisó.', 'severidad': 'ALERTA', 'original': ''})
+        else:
+            estado = 'registrada' if iguales or repetida else 'revisar'
         if error: total['errores'] += 1
         if incompleto: total['incompletas'] += 1
         total['listas' if importar else 'omitidas'] += 1
+        if estado in ('registrada', 'revisar'): total['registradas' if estado == 'registrada' else 'revisar'] += 1
         visual = {k: date.fromisoformat(v[k]).strftime('%d/%m/%Y') if v[k] else None for k in ('fecha_movimiento', 'fecha_final')}
         visual.update({k: time.fromisoformat(v[k]).strftime('%H:%M') if v[k] else None for k in ('hora_salida', 'hora_retorno')})
-        filas.append({'fila': rownum, 'valores': v, 'visual': visual, 'listas': listas,
+        for key, _ in CAMPOS_FICHA:
+            obj = selected.get(key)
+            nombre = v['nombre'] if key == 'trabajador' else v[key]['nombre']
+            visual[key] = nombre.strip() if obj in (None, 'nuevo') else obj.apellidos_nombres if key == 'trabajador' else obj.nombre
+        filas.append({'fila': rownum, 'valores': v, 'visual': visual, 'estado': estado, 'problemas': problemas,
             'elegidos': {k: 'nuevo' if obj == 'nuevo' else str(obj.pk) for k, obj in selected.items()},
             'versiones': {k: obj.updated_at.isoformat() for k, obj in selected.items() if obj != 'nuevo'},
-            'issues': issues, 'importar': importar, 'incompleto': incompleto, 'duplicados': duplicados,
-            'posible_duplicado': posible, 'accion': accion, 'motivo': choices.get('motivo', ''), 'huella': huella})
-    signature = firma({'filas': filas, 'periodo': lote.periodo.updated_at.isoformat(), 'totales': total})
-    return {'filas': filas, 'totales': total, 'firma': signature}
+            'issues': issues, 'importar': importar, 'incompleto': incompleto, 'duplicados': iguales or parecidos,
+            'posible_duplicado': posible, 'accion': accion, 'decision': choices, 'huella': huella, 'periodo_id': periodo.pk})
+    signature = firma({'filas': filas, 'totales': total})
+    nuevos = sorted({f['visual']['trabajador'] for f in filas if f['importar'] and f['elegidos'].get('trabajador') == 'nuevo'})
+    return {'filas': filas, 'totales': total, 'firma': signature, 'grupos': list(grupos.values()), 'nuevos': nuevos}
 
 
 @transaction.atomic
@@ -222,23 +339,36 @@ def revisar(lote_id, resoluciones, permitir_incompletos):
 
 
 @transaction.atomic
+def aplicar_decisiones(lote_id, revision, resoluciones):
+    """Aplica lo que se eligió en pantalla, siempre sobre la versión que se mostró."""
+    lote = LoteImportacion.objects.select_for_update().select_related('periodo').get(pk=lote_id)
+    if lote.datos_temporales.get('revision') != revision:
+        raise ErrorImportacion('Esta revisión cambió en otra ventana. Verifique los datos y guarde otra vez.')
+    plan = preparar_plan(lote)
+    if plan['firma'] != lote.datos_temporales.get('firma'):
+        raise ErrorImportacion('Los datos del sistema cambiaron mientras revisaba. Verifique y guarde otra vez.')
+    if resoluciones == lote.datos_temporales.get('resoluciones'):
+        return lote, plan
+    return revisar(lote_id, resoluciones, False)
+
+
+@transaction.atomic
 def confirmar(lote_id, user, revision):
     lote = LoteImportacion.objects.select_for_update().select_related('periodo').get(pk=lote_id)
     if lote.estado in ESTADOS_FINALES:
         return lote  # Confirmación repetida idempotente; nunca vuelve a insertar.
     if lote.datos_temporales.get('revision') != revision:
-        raise ErrorImportacion('La revisión cambió. Recargue antes de confirmar.')
+        raise ErrorImportacion('Esta revisión cambió en otra ventana. Verifique los datos y guarde otra vez.')
     plan = preparar_plan(lote, permitir_incompletos=lote.datos_temporales.get('permitir_incompletos', False))
     if lote.datos_temporales.get('firma') != plan['firma']:
-        raise ErrorImportacion('Cambió un catálogo, periodo o coincidencia. Pulse Revisar decisiones antes de confirmar.')
+        raise ErrorImportacion('Los datos del sistema cambiaron mientras revisaba. Verifique y guarde otra vez.')
     if not plan['totales']['listas']:
-        raise ErrorImportacion('No hay filas listas para importar. Revise las incidencias y decisiones.')
-    nuevos = {}
+        raise ErrorImportacion('No hay registros nuevos para guardar.')
+    nuevos, incidencias = {}, []
     for row in plan['filas']:
         v = row['valores']
-        for issue in row['issues']:
-            IncidenciaImportacion.objects.create(lote=lote, fila=row['fila'], campo=issue['campo'],
-                mensaje=issue['mensaje'], severidad=issue['severidad'], valor_original=issue.get('original', ''))
+        incidencias += [IncidenciaImportacion(lote=lote, fila=row['fila'], campo=issue['campo'], mensaje=issue['mensaje'],
+            severidad=issue['severidad'], valor_original=issue.get('original') or '') for issue in row['issues']]
         if not row['importar']:
             continue
         ids = row['elegidos']; tid = ids['trabajador']
@@ -257,12 +387,13 @@ def confirmar(lote_id, user, revision):
             datos[k] = date.fromisoformat(v[k]) if v[k] else None
         for k in ('hora_salida', 'hora_retorno'):
             datos[k] = time.fromisoformat(v[k]) if v[k] else None
-        obj = Justificacion(periodo=lote.periodo, trabajador_id=tid, tipo_documento_id=ids['documento'],
+        obj = Justificacion(periodo_id=row['periodo_id'], trabajador_id=tid, tipo_documento_id=ids['documento'],
             tipo_operacion_id=ids['operacion'], fuente='EXCEL', created_by=user, updated_by=user,
             lote_importacion=lote, fila_origen=row['fila'], item_origen=v['item'] or '', huella=row['huella'],
             estado_calidad='INCOMPLETO_LEGADO' if row['incompleto'] else 'COMPLETO', **datos)
         obj.full_clean(); obj.save()
-        registrar(obj, user, 'importar', contexto={'fila': row['fila'], 'lote': lote.pk, 'motivo_excepcion': row['motivo']})
+        registrar(obj, user, 'importar', contexto={'fila': row['fila'], 'lote': lote.pk})
+    IncidenciaImportacion.objects.bulk_create(incidencias)
     lote.insertados = plan['totales']['listas']; lote.omitidos = lote.total_leidos - lote.insertados
     lote.alertas = sum(len(row['issues']) for row in plan['filas'])
     lote.estado = 'CONFIRMADO'; lote.datos_temporales = {}; lote.save()
